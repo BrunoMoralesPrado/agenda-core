@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & caches
+.turbo/
+.next/
+out/
+dist/
+build/
+coverage/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & runtime
+*.log
+npm-debug.log*
+pnpm-debug.log*
+pids/
+*.pid
+
+# Testing
+playwright-report/
+test-results/
+blob-report/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+!.vscode/extensions.json
+.idea/
