@@ -8,11 +8,12 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "eslint --config ../../eslint.config.mjs src",
+    "lint": "eslint --config ../../eslint.config.mjs src drizzle.config.ts",
     "test": "vitest run --passWithNoTests",
-    "db:bootstrap": "tsx scripts/bootstrap.ts",
-    "db:migrate": "drizzle-kit migrate",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:generate": "drizzle-kit generate",
+    "db:bootstrap": "tsx src/bootstrap-roles.ts",
+    "db:migrate": "tsx src/migrate.ts",
+    "db:seed": "tsx src/seed.ts"
   },
   "dependencies": {
     "@agenda-core/core": "workspace:*",
