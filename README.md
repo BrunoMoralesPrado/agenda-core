@@ -1,52 +1,110 @@
-# Agenda Core (`P1` · Tier 1 · Flagship)
+# Agenda Core
 
-> **Estado:** **ACTIVO — EMPEZAR AQUÍ** (Meses 1–6 del Plan Maestro).
-> No inicies `recepcionista-ia` ni proyectos posteriores hasta que este repo tenga tests de concurrencia, CI en verde, deploy vivo, README completo y ADR 0001.
+Motor multi-tenant de reservas en línea y recordatorios automáticos por WhatsApp para negocios que operan por citas o cupos — como estudios fitness, consultorios y servicios locales.
 
-Plataforma multi-tenant de reservas y recordatorios automáticos por WhatsApp para negocios de servicios (estudios fitness y consultorios), construida para operar en producción y servir como caso técnico central de portafolio.
+`agenda-core` resuelve dos problemas frecuentes en la operación diaria: evita reservas duplicadas directamente en PostgreSQL bajo tráfico concurrente y mantiene aislado a cada negocio dentro de una misma base de datos mediante políticas estrictas de Row-Level Security (RLS).
 
-## Problema e impacto que medimos
-Negocios locales pierden ingresos por inasistencias (*no-shows*) y pierden horas contestando manualmente disponibilidad por WhatsApp y DM de Instagram. Este sistema permite agendar desde un enlace público ligero (`/[slug]`), evita reservas duplicadas en base de datos, envía recordatorios automáticos con confirmación de un toque y mide:
-- Tasa de *no-show* antes y después
-- Reservas procesadas por semana
-- Tasa de confirmación vía WhatsApp
-- Horas operativas ahorradas en recepción
+## Garantías Técnicas Principales
 
-## Stack cerrado (ver Plan Maestro §1.4 y §3)
-- **Monorepo:** `pnpm` + Turborepo
-- **Frontend & API (`apps/web`):** Next.js (App Router), React, TypeScript, Tailwind CSS, Route Handlers
-- **Worker (`apps/worker`):** Node.js + `pg-boss` sobre PostgreSQL (recordatorios 24 h / 2 h, expiración, outbox, webhooks)
-- **Base de datos (`packages/db`):** PostgreSQL (Neon/Supabase) + Drizzle ORM + Row-Level Security (`RLS`) + `EXCLUDE USING gist` (`btree_gist`)
-- **Dominio y contratos (`packages/core`, `packages/api`):** lógica pura de disponibilidad + esquemas `zod` compartidos
-- **Mensajería:** WhatsApp Cloud API directa (plantillas Utility, verificación `X-Hub-Signature-256`, deduplicación por `wamid`, cuota por tenant en código; respaldo `wa.me` + correo mientras Meta aprueba la cuenta)
-- **Auth & Calidad:** Better Auth / Auth.js para staff; enlace firmado u OTP para cliente final · Vitest, Playwright, k6, Sentry, `pino`, GitHub Actions, Vercel
+- **Aislamiento multi-tenant fail-closed en PostgreSQL:** todas las tablas operativas (`resources`, `services`, `bookings`) fuerzan `ENABLE` + `FORCE ROW LEVEL SECURITY` sobre el rol sin privilegios `app_user` (`NOBYPASSRLS`). El contexto se fija localmente por transacción con `set_config('app.tenant_id', ..., true)`; cualquier consulta fuera de `withTenant` devuelve `0` filas en lectura y rechaza escrituras con `42501`.
+- **Prevención declarativa de doble reserva y cero deadlocks GiST:** las citas individuales (`one_to_one`) usan rangos `tstzrange` semiabiertos `[inicio, fin)` con `EXCLUDE USING gist (tenant_id WITH =, resource_id WITH =, time_slot WITH &&)` parcial para estados activos (`pending`, `confirmed`), combinado con `pg_advisory_xact_lock` transaccional por recurso para serializar ráfagas paralelas sin interbloqueos cíclicos (`40P01`) y responder con `409 Conflict` determinista.
+- **Integridad referencial cross-tenant:** llaves foráneas compuestas `(tenant_id, resource_id)` y `(tenant_id, service_id)` impiden asociar reservas con recursos o servicios de otro negocio incluso desde conexiones administrativas (`23503`).
+- **Fechas en UTC de extremo a extremo:** almacenamiento exclusivo en `timestamptz` / `tstzrange` (UTC) y conversión en frontera según la zona IANA configurada en cada negocio (`America/Mexico_City` por defecto).
+- **Colas y outbox sobre PostgreSQL (`pg-boss`):** `apps/worker` comparte el mismo motor PostgreSQL para procesar recordatorios, expiraciones y webhooks dentro de transacciones atómicas, sin depender de Redis.
+- **Frontend y API unificados en Next.js:** `apps/web` utiliza Next.js App Router y Route Handlers con contratos validados en servidor mediante `zod`.
 
-## Enfoque Frontend y Tiempo Real (alineado a Lyft Frontend Intern Summer 2027)
-Además de la solidez transaccional, el frontend público (`/[slug]`) y el panel del negocio están diseñados para resolver problemas reales de interfaz y tiempo real:
-- **HTML semántico, CSS responsivo y React moderno:** página pública rápida pensada para tráfico móvil desde la bio de Instagram.
-- **Actualización en tiempo real:** stream **SSE** (Server-Sent Events) o polling ligero para reflejar cambios de disponibilidad y confirmaciones de WhatsApp sin recargar la página.
-- **UI optimista con recuperación ante `409 Conflict`:** si dos clientes toman el último lugar al mismo tiempo, la interfaz maneja el rechazo del servidor con retroalimentación clara y recarga automática de horarios disponibles.
-- **Pruebas en todos los niveles:** unitarias (Vitest), integración y concurrencia contra PostgreSQL real (50 solicitudes paralelas), E2E (Playwright) y carga (k6).
+## Estructura del Monorepo
 
-## Estructura objetivo del monorepo
 ```text
 agenda-core/
 ├── apps/
-│   ├── web/         # Next.js App Router: /[slug], panel, route handlers, SSE, webhooks
-│   └── worker/      # Node + pg-boss: recordatorios, expiraciones, outbox
+│   ├── web/            # Next.js App Router: vistas públicas, panel y Route Handlers HTTP/SSE
+│   └── worker/         # Worker Node.js + pg-boss para recordatorios, expiraciones y webhooks
 ├── packages/
-│   ├── db/          # Drizzle schema, migraciones, RLS, seeds 100% sintéticos
-│   ├── core/        # Lógica pura de disponibilidad y reglas de cancelación
-│   └── api/         # Contratos zod compartidos
-├── docs/adr/        # Decisiones de arquitectura numeradas
-├── PLAN_SPRINT_1.md # Guía paso a paso para arrancar esta semana
-└── README.md
+│   ├── core/           # Dominio puro sin I/O: disponibilidad, traslapes y zonas horarias
+│   ├── api/            # Contratos HTTP, esquemas Zod y mapeo de errores
+│   └── db/             # Drizzle ORM, tipo tstzrange, migraciones SQL, RLS, seeds y tests de DB
+├── docs/
+│   ├── architecture.md # Invariantes de arquitectura, modelo de seguridad y estándares
+│   └── adr/
+│       └── 0001-motor-multitenant-postgresql.md
+├── docker-compose.yml  # Instancia local PostgreSQL 16 (postgres:16-alpine)
+└── package.json
 ```
 
-## Reglas de seguridad y privacidad
-1. **Solo datos sintéticos en el repositorio público.** Nunca subas teléfonos, correos ni nombres de clientes o pacientes reales.
-2. **Zonas horarias:** todo almacenado en `timestamptz` UTC; cada tenant guarda su zona horaria (por defecto `America/Mexico_City`).
-3. **Datos mínimos:** en caso de consultorios, solo guardar motivo general de la cita, nunca diagnósticos ni expedientes clínicos.
+## Requisitos Previos
 
-## Primeros pasos
-Revisa [PLAN_SPRINT_1.md](./PLAN_SPRINT_1.md) y [docs/adr/0001-motor-multitenant-y-demo-generico.md](./docs/adr/0001-motor-multitenant-y-demo-generico.md) para iniciar el scaffolding del monorepo.
+- **Node.js** `>= 22` (`.nvmrc` fijado en `24`)
+- **pnpm** `12.x`
+- **Docker** y Docker Compose (para levantar PostgreSQL 16 en local)
+
+## Arranque y Desarrollo en Local
+
+1. **Levantar PostgreSQL 16 en contenedor:**
+
+   ```bash
+   docker compose up -d db
+   ```
+
+2. **Configurar variables de entorno:**
+
+   Copia `.env.example` a `.env` en la raíz del repositorio:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   *(En PowerShell: `Copy-Item .env.example .env`)*
+
+   Variables requeridas:
+   - `DATABASE_MIGRATION_URL`: rol propietario usado por `db:bootstrap`, `db:migrate` y `db:seed`.
+   - `DATABASE_URL`: rol restringido `app_user` sujeto a RLS usado por la aplicación y las pruebas de integración.
+
+3. **Instalar dependencias:**
+
+   ```bash
+   pnpm install
+   ```
+
+4. **Inicializar rol sujeto a RLS, aplicar migraciones y cargar datos sintéticos:**
+
+   ```bash
+   pnpm db:bootstrap
+   pnpm db:migrate
+   pnpm db:seed
+   ```
+
+5. **Ejecutar el entorno de desarrollo (`apps/web` y `apps/worker`):**
+
+   ```bash
+   pnpm dev
+   ```
+
+## Verificación y Pruebas
+
+| Comando | Descripción |
+| :--- | :--- |
+| `pnpm test` | Ejecuta todas las suites unitarias y de integración con Vitest |
+| `pnpm typecheck` | Verifica tipos estáticos en todos los paquetes y aplicaciones |
+| `pnpm lint` | Ejecuta ESLint sobre TypeScript en todo el workspace |
+| `pnpm build` | Compila el monorepo completo mediante Turborepo |
+
+*(Asegúrate de exportar o cargar las variables de `.env` en tu terminal antes de correr `pnpm db:*` o `pnpm test` contra la base local.)*
+
+### Cobertura actual de pruebas automatizadas
+
+- **Dominio puro (`packages/core`):** pruebas unitarias de intervalos semiabiertos `[inicio, fin)`, generación de horarios disponibles con pasos personalizados, filtrado por estado de reserva (`pending`/`confirmed` vs. `cancelled`/`expired`) y conversión exacta entre UTC y zonas IANA (incluyendo bordes de horario de verano).
+- **Contratos y validación (`packages/api`):** validación con `zod` de payloads de reserva, teléfonos E.164, rangos horarios válidos, consultas de disponibilidad, rechazo de términos clínicos en notas generales y traducción de errores de dominio a respuestas HTTP (`409`, `400`, `403`).
+- **Aislamiento multi-tenant RLS (`packages/db/src/rls.integration.test.ts`):** pruebas contra PostgreSQL real conectando como `app_user` (`rolsuper = false`, `rolbypassrls = false`), verificando aislamiento de `SELECT`, bloqueo de `UPDATE`/`DELETE`/`INSERT` cruzados (`42501`), comportamiento fail-closed fuera de `withTenant`, acceso de solo lectura a `tenants` y cumplimiento de llaves foráneas compuestas (`23503`).
+- **Concurrencia de reservas (`packages/db/src/concurrency.integration.test.ts`):** dispara **50 solicitudes simultáneas** intentando reservar exactamente el mismo recurso y horario; comprueba que **1** reserva se confirma, **49** reciben `BookingConflictError` (`409`), los bloques contiguos se insertan sin colisión y cancelar la reserva libera de inmediato el horario.
+- **Integración Continua (`.github/workflows/ci.yml`):** GitHub Actions levanta un servicio `postgres:16-alpine`, ejecuta `typecheck`, `lint`, `build`, `db:bootstrap`, `db:migrate` y corre toda la suite de pruebas en cada push y pull request.
+
+## Privacidad y Política de Datos Sintéticos
+
+- **Datos 100% sintéticos:** todos los seeds (`Estudio Pulso Fitness`, `Consultorio Norte Demo`), pruebas y ejemplos emplean identidades y teléfonos ficticios (`+52550000XXXX`). No se almacenan datos personales reales en el repositorio.
+- **Sin información clínica:** el motor administra disponibilidad y citas operativas; no recolecta ni persiste diagnósticos médicos, síntomas ni historiales clínicos.
+
+## Documentación Técnica
+
+- [Arquitectura e invariantes de ingeniería](./docs/architecture.md)
+- [ADR 0001: Motor multi-tenant unificado sobre PostgreSQL](./docs/adr/0001-motor-multitenant-postgresql.md)
