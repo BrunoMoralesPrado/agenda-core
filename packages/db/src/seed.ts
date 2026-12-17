@@ -1,0 +1,248 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { sql } from "drizzle-orm";
+import { createDbClient } from "./client";
+import { requireDatabaseMigrationUrl } from "./env";
+import { bookings, resources, services, tenants } from "./schema";
+import { withTenant } from "./tenant";
+
+const currentFile = fileURLToPath(import.meta.url);
+
+export async function seedDatabase(connectionString?: string): Promise<void> {
+  const url = connectionString ?? requireDatabaseMigrationUrl();
+  const { db, pool } = createDbClient(url, { max: 2 });
+
+  try {
+    const [fitnessTenant] = await db
+      .insert(tenants)
+      .values({
+        id: "10000000-0000-4000-8000-000000000001",
+        slug: "estudio-pulso-fitness",
+        name: "Estudio Pulso Fitness",
+        timezone: "America/Mexico_City",
+        niche: "fitness"
+      })
+      .onConflictDoUpdate({
+        target: tenants.slug,
+        set: {
+          name: "Estudio Pulso Fitness",
+          timezone: "America/Mexico_City",
+          niche: "fitness"
+        }
+      })
+      .returning({ id: tenants.id });
+
+    const [clinicTenant] = await db
+      .insert(tenants)
+      .values({
+        id: "20000000-0000-4000-8000-000000000002",
+        slug: "consultorio-norte-demo",
+        name: "Consultorio Norte Demo",
+        timezone: "America/Mexico_City",
+        niche: "clinic"
+      })
+      .onConflictDoUpdate({
+        target: tenants.slug,
+        set: {
+          name: "Consultorio Norte Demo",
+          timezone: "America/Mexico_City",
+          niche: "clinic"
+        }
+      })
+      .returning({ id: tenants.id });
+
+    if (!fitnessTenant || !clinicTenant) {
+      throw new Error("No se pudieron inicializar los tenants sintéticos.");
+    }
+
+    await withTenant(db, fitnessTenant.id, async (tx) => {
+      const coachId = "10000000-0000-4000-8000-000000000101";
+      const roomId = "10000000-0000-4000-8000-000000000102";
+      const personalServiceId = "10000000-0000-4000-8000-000000000201";
+      const groupServiceId = "10000000-0000-4000-8000-000000000202";
+
+      await tx
+        .insert(resources)
+        .values([
+          {
+            id: coachId,
+            tenantId: fitnessTenant.id,
+            name: "Coach Demo Pulso",
+            kind: "specialist",
+            isActive: true
+          },
+          {
+            id: roomId,
+            tenantId: fitnessTenant.id,
+            name: "Sala Principal Cycling",
+            kind: "room",
+            isActive: true
+          }
+        ])
+        .onConflictDoUpdate({
+          target: resources.id,
+          set: {
+            name: sql`excluded.name`,
+            kind: sql`excluded.kind`,
+            isActive: sql`excluded.is_active`
+          }
+        });
+
+      await tx
+        .insert(services)
+        .values([
+          {
+            id: personalServiceId,
+            tenantId: fitnessTenant.id,
+            name: "Sesión Personalizada 1:1",
+            durationMinutes: 60,
+            priceCents: 45000,
+            mode: "one_to_one",
+            capacity: 1
+          },
+          {
+            id: groupServiceId,
+            tenantId: fitnessTenant.id,
+            name: "Clase Grupal Indoor Cycling",
+            durationMinutes: 50,
+            priceCents: 22000,
+            mode: "group",
+            capacity: 12
+          }
+        ])
+        .onConflictDoUpdate({
+          target: services.id,
+          set: {
+            name: sql`excluded.name`,
+            durationMinutes: sql`excluded.duration_minutes`,
+            priceCents: sql`excluded.price_cents`,
+            mode: sql`excluded.mode`,
+            capacity: sql`excluded.capacity`
+          }
+        });
+
+      await tx
+        .insert(bookings)
+        .values({
+          id: "10000000-0000-4000-8000-000000000301",
+          tenantId: fitnessTenant.id,
+          resourceId: coachId,
+          serviceId: personalServiceId,
+          mode: "one_to_one",
+          timeSlot: {
+            start: new Date("2026-06-15T16:00:00.000Z"),
+            end: new Date("2026-06-15T17:00:00.000Z")
+          },
+          status: "confirmed",
+          customerName: "Cliente Sintético Uno",
+          customerPhone: "+525500000101",
+          generalNote: "Horario matutino de entrenamiento demo"
+        })
+        .onConflictDoNothing({ target: bookings.id });
+    });
+
+    await withTenant(db, clinicTenant.id, async (tx) => {
+      const specialistId = "20000000-0000-4000-8000-000000000101";
+      const roomId = "20000000-0000-4000-8000-000000000102";
+      const initialVisitServiceId = "20000000-0000-4000-8000-000000000201";
+      const followUpServiceId = "20000000-0000-4000-8000-000000000202";
+
+      await tx
+        .insert(resources)
+        .values([
+          {
+            id: specialistId,
+            tenantId: clinicTenant.id,
+            name: "Especialista Demo Norte",
+            kind: "specialist",
+            isActive: true
+          },
+          {
+            id: roomId,
+            tenantId: clinicTenant.id,
+            name: "Cubículo Norte 1",
+            kind: "room",
+            isActive: true
+          }
+        ])
+        .onConflictDoUpdate({
+          target: resources.id,
+          set: {
+            name: sql`excluded.name`,
+            kind: sql`excluded.kind`,
+            isActive: sql`excluded.is_active`
+          }
+        });
+
+      await tx
+        .insert(services)
+        .values([
+          {
+            id: initialVisitServiceId,
+            tenantId: clinicTenant.id,
+            name: "Cita Inicial de Orientación",
+            durationMinutes: 45,
+            priceCents: 60000,
+            mode: "one_to_one",
+            capacity: 1
+          },
+          {
+            id: followUpServiceId,
+            tenantId: clinicTenant.id,
+            name: "Sesión de Seguimiento",
+            durationMinutes: 30,
+            priceCents: 45000,
+            mode: "one_to_one",
+            capacity: 1
+          }
+        ])
+        .onConflictDoUpdate({
+          target: services.id,
+          set: {
+            name: sql`excluded.name`,
+            durationMinutes: sql`excluded.duration_minutes`,
+            priceCents: sql`excluded.price_cents`,
+            mode: sql`excluded.mode`,
+            capacity: sql`excluded.capacity`
+          }
+        });
+
+      await tx
+        .insert(bookings)
+        .values({
+          id: "20000000-0000-4000-8000-000000000301",
+          tenantId: clinicTenant.id,
+          resourceId: specialistId,
+          serviceId: initialVisitServiceId,
+          mode: "one_to_one",
+          timeSlot: {
+            start: new Date("2026-06-15T17:00:00.000Z"),
+            end: new Date("2026-06-15T17:45:00.000Z")
+          },
+          status: "confirmed",
+          customerName: "Visitante Sintético Dos",
+          customerPhone: "+525500000102",
+          generalNote: "Solicitud de horario matutino demo"
+        })
+        .onConflictDoNothing({ target: bookings.id });
+    });
+  } finally {
+    await pool.end();
+  }
+}
+
+const invokedDirectly =
+  process.argv[1] !== undefined && resolve(process.argv[1]) === currentFile;
+
+if (invokedDirectly) {
+  seedDatabase()
+    .then(() => {
+      console.info(
+        "[db:seed] Synthetic demo data seeded (Estudio Pulso Fitness, Consultorio Norte Demo)."
+      );
+    })
+    .catch((error: unknown) => {
+      console.error("[db:seed] Failed to seed synthetic data:", error);
+      process.exitCode = 1;
+    });
+}

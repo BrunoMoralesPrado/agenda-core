@@ -1,0 +1,51 @@
+/**
+ * Base error for predictable business and domain rule violations.
+ * Carries an explicit machine-readable code and HTTP status for boundary mapping.
+ */
+export class DomainError extends Error {
+  public readonly code: string;
+  public readonly httpStatus: number;
+
+  public constructor(
+    message: string,
+    code: string,
+    httpStatus: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = new.target.name;
+    this.code = code;
+    this.httpStatus = httpStatus;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export const DEFAULT_BOOKING_CONFLICT_MESSAGE =
+  "Alguien apartó este horario hace unos segundos. Elige otro horario libre; tus datos siguen aquí.";
+
+export class BookingConflictError extends DomainError {
+  public constructor(
+    message: string = DEFAULT_BOOKING_CONFLICT_MESSAGE,
+    options?: ErrorOptions,
+  ) {
+    super(message, "BOOKING_CONFLICT", 409, options);
+  }
+}
+
+export class TenantContextMissingError extends DomainError {
+  public constructor(
+    message: string = "Falta el identificador del negocio para ejecutar esta operación.",
+    options?: ErrorOptions,
+  ) {
+    super(message, "TENANT_CONTEXT_MISSING", 403, options);
+  }
+}
+
+export class InvalidTimeSlotError extends DomainError {
+  public constructor(
+    message: string = "El horario indicado no es válido.",
+    options?: ErrorOptions,
+  ) {
+    super(message, "INVALID_TIME_SLOT", 400, options);
+  }
+}
