@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        ports:
+          - "5432:5432"
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agenda_core_test
+        options: >-
+          --health-cmd="pg_isready -U postgres -d agenda_core_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck workspace
+        run: pnpm typecheck
+
+      - name: Lint workspace
+        run: pnpm lint
+
+      - name: Build workspace
+        run: pnpm build
+
+      - name: Bootstrap database roles and apply migrations
+        env:
+          DATABASE_MIGRATION_URL: postgresql://postgres:postgres@localhost:5432/agenda_core_test
+        run: |
+          pnpm db:bootstrap
+          pnpm db:migrate
+
+      - name: Run test suites (unit, RLS, and 50-way concurrency)
+        env:
+          DATABASE_MIGRATION_URL: postgresql://postgres:postgres@localhost:5432/agenda_core_test
+          DATABASE_URL: postgresql://app_user:app_user_dev_pass@localhost:5432/agenda_core_test
+        run: pnpm test
