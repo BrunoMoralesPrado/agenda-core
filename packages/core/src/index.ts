@@ -3,6 +3,7 @@ export {
   DEFAULT_BOOKING_CONFLICT_MESSAGE,
   DomainError,
   InvalidTimeSlotError,
+  ResourceNotFoundError,
   TenantContextMissingError,
 } from "./errors";
 
@@ -29,6 +30,7 @@ export {
 
 export {
   calculateAvailableSlots,
+  DEFAULT_WORKING_WINDOW,
   slotsOverlap,
   type CalculateAvailableSlotsParams,
 } from "./slots";
