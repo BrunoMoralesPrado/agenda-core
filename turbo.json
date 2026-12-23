@@ -1,6 +1,10 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalPassThroughEnv": ["DATABASE_URL", "DATABASE_MIGRATION_URL"],
+  "globalPassThroughEnv": [
+    "DATABASE_URL",
+    "DATABASE_MIGRATION_URL",
+    "DB_POOL_MAX"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -13,7 +17,7 @@
       "dependsOn": ["^lint"]
     },
     "test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^test"],
       "cache": false
     },
     "dev": {
