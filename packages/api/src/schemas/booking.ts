@@ -1,12 +1,15 @@
 import {
   BOOKING_STATUSES,
   isValidIsoDate,
+  RESOURCE_KINDS,
   SERVICE_MODES,
+  TENANT_NICHES,
 } from "@agenda-core/core";
 import { z } from "zod";
 
 const E164_PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
 const DATE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const LOCAL_TIME_HM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CLINICAL_DATA_PATTERN =
   /\b(diagn[oó]stic[oa]s?|expediente(?:\s+cl[ií]nico)?|historia\s+cl[ií]nica|receta(?:\s+m[eé]dica)?|padecimientos?|enfermedad(?:es)?|s[ií]ntomas?|medicamentos?|f[aá]rmacos?|tratamiento\s+m[eé]dico)\b/iu;
 
@@ -21,6 +24,14 @@ const calendarDateSchema = z
   .refine(isValidIsoDate, {
     message: "La fecha seleccionada no existe en el calendario.",
   });
+
+const localTimeHmSchema = z
+  .string()
+  .regex(LOCAL_TIME_HM_PATTERN, "La hora local debe tener el formato HH:mm.");
+
+export const tenantNicheSchema = z.enum(TENANT_NICHES);
+
+export const resourceKindSchema = z.enum(RESOURCE_KINDS);
 
 export const serviceModeSchema = z.enum(SERVICE_MODES);
 
@@ -126,9 +137,66 @@ export const apiErrorResponseSchema = z.object({
   details: z.unknown().optional(),
 });
 
+export const publicTenantSchema = z.object({
+  id: z.string().uuid(),
+  slug: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  timezone: z.string().trim().min(1),
+  niche: tenantNicheSchema,
+});
+
+export const publicResourceSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1),
+  kind: resourceKindSchema,
+});
+
+export const publicServiceSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1),
+  durationMinutes: z.number().int().positive(),
+  priceCents: z.number().int().nonnegative(),
+  mode: serviceModeSchema,
+  capacity: z.number().int().positive(),
+});
+
+export const tenantCatalogResponseSchema = z.object({
+  tenant: publicTenantSchema,
+  resources: z.array(publicResourceSchema),
+  services: z.array(publicServiceSchema),
+});
+
+export const availableSlotSchema = z
+  .object({
+    startAt: isoDateTimeSchema,
+    endAt: isoDateTimeSchema,
+    localStart: localTimeHmSchema,
+    localEnd: localTimeHmSchema,
+  })
+  .refine((slot) => Date.parse(slot.endAt) > Date.parse(slot.startAt), {
+    message: "La hora de fin debe ser posterior a la hora de inicio.",
+    path: ["endAt"],
+  });
+
+export const availabilityResponseSchema = z.object({
+  tenantSlug: z.string().trim().min(1),
+  timezone: z.string().trim().min(1),
+  date: calendarDateSchema,
+  serviceId: z.string().uuid(),
+  resourceId: z.string().uuid(),
+  durationMinutes: z.number().int().positive(),
+  slots: z.array(availableSlotSchema),
+});
+
 export type CreateBookingInput = z.infer<typeof createBookingInputSchema>;
 export type AvailabilityQuery = z.infer<typeof availabilityQuerySchema>;
 export type BookingResponse = z.infer<typeof bookingResponseSchema>;
 export type AvailabilityEventType = z.infer<typeof availabilityEventTypeSchema>;
 export type AvailabilityEvent = z.infer<typeof availabilityEventSchema>;
 export type ApiErrorResponse = z.infer<typeof apiErrorResponseSchema>;
+export type PublicTenantResponse = z.infer<typeof publicTenantSchema>;
+export type PublicResource = z.infer<typeof publicResourceSchema>;
+export type PublicService = z.infer<typeof publicServiceSchema>;
+export type TenantCatalogResponse = z.infer<typeof tenantCatalogResponseSchema>;
+export type AvailableSlot = z.infer<typeof availableSlotSchema>;
+export type AvailabilityResponse = z.infer<typeof availabilityResponseSchema>;

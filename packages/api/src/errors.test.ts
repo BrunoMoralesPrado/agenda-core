@@ -1,6 +1,7 @@
 import {
   BookingConflictError,
   InvalidTimeSlotError,
+  ResourceNotFoundError,
   TenantContextMissingError,
 } from "@agenda-core/core";
 import { describe, expect, it } from "vitest";
@@ -26,6 +27,13 @@ describe("toApiError", () => {
     expect(result.status).toBe(400);
     expect(result.body.code).toBe("INVALID_TIME_SLOT");
     expect(result.body.message).toBe("Horario inválido.");
+  });
+
+  it("maps ResourceNotFoundError to 404", () => {
+    const result = toApiError(new ResourceNotFoundError("Recurso no encontrado."));
+    expect(result.status).toBe(404);
+    expect(result.body.code).toBe("NOT_FOUND");
+    expect(result.body.message).toBe("Recurso no encontrado.");
   });
 
   it("maps ZodError to 400 with structured details", () => {

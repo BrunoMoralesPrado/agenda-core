@@ -24,6 +24,18 @@ export {
   type PublicTenant
 } from "./repositories/bookings";
 export {
+  getTenantCatalogBySlug,
+  getTenantServiceAndResource,
+  listBlockingBookingsForRange,
+  listTenantResources,
+  listTenantServices,
+  type GetTenantServiceAndResourceParams,
+  type ListBlockingBookingsForRangeParams,
+  type ListTenantResourcesOptions,
+  type TenantCatalog,
+  type TenantServiceAndResource
+} from "./repositories/catalog";
+export {
   bookings,
   resources,
   services,

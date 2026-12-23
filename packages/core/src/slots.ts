@@ -9,6 +9,11 @@ import type {
 
 const MS_PER_MINUTE = 60_000;
 
+export const DEFAULT_WORKING_WINDOW: WorkingWindow = {
+  startTime: "09:00",
+  endTime: "19:00",
+};
+
 export interface CalculateAvailableSlotsParams {
   readonly date: string;
   readonly timeZone: string;

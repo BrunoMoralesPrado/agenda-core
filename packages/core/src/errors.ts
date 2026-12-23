@@ -49,3 +49,12 @@ export class InvalidTimeSlotError extends DomainError {
     super(message, "INVALID_TIME_SLOT", 400, options);
   }
 }
+
+export class ResourceNotFoundError extends DomainError {
+  public constructor(
+    message: string = "No encontramos el recurso solicitado.",
+    options?: ErrorOptions,
+  ) {
+    super(message, "NOT_FOUND", 404, options);
+  }
+}
