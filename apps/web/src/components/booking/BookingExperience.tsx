@@ -19,7 +19,13 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent
+  type ChangeEvent,
+  type ClipboardEvent,
+  type CompositionEvent,
+  type CSSProperties,
+  type FocusEvent,
+  type FormEvent,
+  type SyntheticEvent
 } from "react";
 import {
   addDaysToIsoDate,
@@ -29,11 +35,25 @@ import {
   getUpcomingLocalDates
 } from "../../lib/booking-format";
 import {
-  normalizePhoneForValidation,
+  composeE164Phone,
+  extractCountryAndLocalPhone,
+  getMaxLocalPhoneDigits,
+  isAllowedNameInsertion,
+  isAllowedPhoneInsertion,
+  sanitizeCustomerName,
+  sanitizePhoneDigits
+} from "../../lib/booking-input";
+import {
   validateBookingFields,
   type BookingFieldErrors,
   type BookingFieldName
 } from "../../lib/booking-validation";
+import {
+  DEFAULT_COUNTRY_ISO,
+  findCountryByPhonePrefix,
+  getCountryByIso
+} from "../../lib/country-calling-codes";
+import { CountryCodeSelect } from "./CountryCodeSelect";
 import {
   AlertCircleIcon,
   CalendarIcon,
@@ -55,6 +75,14 @@ export interface BookingExperienceProps {
 
 type SseConnectionState = "connecting" | "connected" | "reconnecting";
 
+type EnterDelayStyle = CSSProperties & {
+  readonly "--enter-delay"?: string;
+};
+
+function enterDelay(ms: number): EnterDelayStyle {
+  return { "--enter-delay": `${ms}ms` };
+}
+
 interface ConfirmedBookingSummary {
   readonly booking: BookingResponse;
   readonly shortCode: string;
@@ -68,6 +96,7 @@ interface ConfirmedBookingSummary {
 }
 
 const SKELETON_SLOT_COUNT = 6;
+const MAX_CUSTOMER_NAME_LENGTH = 120;
 
 export function BookingExperience({
   catalog,
@@ -100,7 +129,9 @@ export function BookingExperience({
   const [submitErrorAlert, setSubmitErrorAlert] = useState<string | null>(null);
 
   const [customerName, setCustomerName] = useState<string>("");
-  const [customerPhone, setCustomerPhone] = useState<string>("");
+  const [phoneCountryIso, setPhoneCountryIso] =
+    useState<string>(DEFAULT_COUNTRY_ISO);
+  const [localPhone, setLocalPhone] = useState<string>("");
   const [generalNote, setGeneralNote] = useState<string>("");
 
   const [fieldErrors, setFieldErrors] = useState<BookingFieldErrors>({});
@@ -118,6 +149,7 @@ export function BookingExperience({
 
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
   const announceParityRef = useRef<boolean>(false);
+  const isNameComposingRef = useRef<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const slotsSectionRef = useRef<HTMLDivElement | null>(null);
@@ -127,6 +159,21 @@ export function BookingExperience({
   const customerNameInputRef = useRef<HTMLInputElement | null>(null);
   const customerPhoneInputRef = useRef<HTMLInputElement | null>(null);
   const generalNoteInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const selectedCountry = useMemo(
+    () => getCountryByIso(phoneCountryIso),
+    [phoneCountryIso]
+  );
+
+  const maxLocalPhoneDigits = useMemo(
+    () => getMaxLocalPhoneDigits(selectedCountry.dialCode),
+    [selectedCountry.dialCode]
+  );
+
+  const composedCustomerPhone = useMemo(
+    () => composeE164Phone(selectedCountry.dialCode, localPhone),
+    [selectedCountry.dialCode, localPhone]
+  );
 
   const announce = useCallback((message: string) => {
     announceParityRef.current = !announceParityRef.current;
@@ -556,7 +603,8 @@ export function BookingExperience({
 
     const allErrors = validateBookingFields({
       customerName: field === "customerName" ? currentValue : customerName,
-      customerPhone: field === "customerPhone" ? currentValue : customerPhone,
+      customerPhone:
+        field === "customerPhone" ? currentValue : composedCustomerPhone,
       generalNote: field === "generalNote" ? currentValue : generalNote
     });
 
@@ -570,6 +618,146 @@ export function BookingExperience({
       }
       return next;
     });
+  };
+
+  const handleNameCompositionStart = () => {
+    isNameComposingRef.current = true;
+  };
+
+  const handleNameCompositionEnd = (
+    event: CompositionEvent<HTMLInputElement>
+  ) => {
+    isNameComposingRef.current = false;
+    const sanitized = sanitizeCustomerName(
+      event.currentTarget.value,
+      MAX_CUSTOMER_NAME_LENGTH
+    );
+    setCustomerName(sanitized);
+    clearFieldError("customerName");
+  };
+
+  const handleNameBeforeInput = (event: SyntheticEvent<HTMLInputElement>) => {
+    const nativeEvent = event.nativeEvent as InputEvent;
+    if (isNameComposingRef.current || nativeEvent.isComposing) {
+      return;
+    }
+    const data =
+      (event as unknown as { data?: string | null }).data ?? nativeEvent.data;
+    if (
+      nativeEvent.inputType !== "insertFromPaste" &&
+      typeof data === "string" &&
+      data.length > 0 &&
+      !isAllowedNameInsertion(data)
+    ) {
+      event.preventDefault();
+    }
+  };
+
+  const handleNameChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const rawValue = event.target.value;
+    const nextValue = isNameComposingRef.current
+      ? rawValue
+      : sanitizeCustomerName(rawValue, MAX_CUSTOMER_NAME_LENGTH);
+    setCustomerName(nextValue);
+    setTouchedFields((prev) => ({
+      ...prev,
+      customerName: true
+    }));
+    clearFieldError("customerName");
+  };
+
+  const handleNameBlur = (event: FocusEvent<HTMLInputElement>) => {
+    isNameComposingRef.current = false;
+    const trimmed = sanitizeCustomerName(
+      event.currentTarget.value,
+      MAX_CUSTOMER_NAME_LENGTH
+    ).trim();
+    setCustomerName(trimmed);
+    handleFieldBlur("customerName", trimmed);
+  };
+
+  const handlePhoneCountryChange = (nextIso: string) => {
+    const nextCountry = getCountryByIso(nextIso);
+    setPhoneCountryIso(nextCountry.iso);
+    setLocalPhone((prev) => sanitizePhoneDigits(prev, nextCountry.dialCode));
+    clearFieldError("customerPhone");
+  };
+
+  const handlePhoneBeforeInput = (event: SyntheticEvent<HTMLInputElement>) => {
+    const nativeEvent = event.nativeEvent as InputEvent;
+    if (nativeEvent.isComposing) {
+      return;
+    }
+    const data =
+      (event as unknown as { data?: string | null }).data ?? nativeEvent.data;
+    if (
+      nativeEvent.inputType !== "insertFromPaste" &&
+      typeof data === "string" &&
+      data.length > 0 &&
+      !isAllowedPhoneInsertion(data)
+    ) {
+      event.preventDefault();
+    }
+  };
+
+  const handlePhonePaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pastedText = event.clipboardData?.getData("text") ?? "";
+    if (pastedText.length === 0) {
+      return;
+    }
+    event.preventDefault();
+
+    const input = event.currentTarget;
+    const selectionStart = input.selectionStart ?? localPhone.length;
+    const selectionEnd = input.selectionEnd ?? localPhone.length;
+    const isEmptyOrAllSelected =
+      localPhone.length === 0 ||
+      (selectionStart === 0 && selectionEnd === localPhone.length);
+
+    const cleanedPaste = pastedText
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+      .trim();
+    const hasExplicitPlusPrefix =
+      cleanedPaste.startsWith("+") &&
+      findCountryByPhonePrefix(cleanedPaste, phoneCountryIso) !== null;
+
+    if (hasExplicitPlusPrefix || isEmptyOrAllSelected) {
+      const extracted = extractCountryAndLocalPhone(
+        pastedText,
+        phoneCountryIso
+      );
+      setPhoneCountryIso(extracted.countryIso);
+      setLocalPhone(extracted.localDigits);
+    } else {
+      const insertedDigits = pastedText.replace(/[^0-9]/g, "");
+      const merged =
+        localPhone.slice(0, selectionStart) +
+        insertedDigits +
+        localPhone.slice(selectionEnd);
+      setLocalPhone(sanitizePhoneDigits(merged, selectedCountry.dialCode));
+    }
+
+    setTouchedFields((prev) => ({
+      ...prev,
+      customerPhone: true
+    }));
+    clearFieldError("customerPhone");
+  };
+
+  const handlePhoneChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const rawValue = event.target.value;
+    if (rawValue.trim().startsWith("+")) {
+      const extracted = extractCountryAndLocalPhone(rawValue, phoneCountryIso);
+      setPhoneCountryIso(extracted.countryIso);
+      setLocalPhone(extracted.localDigits);
+    } else {
+      setLocalPhone(sanitizePhoneDigits(rawValue, selectedCountry.dialCode));
+    }
+    setTouchedFields((prev) => ({
+      ...prev,
+      customerPhone: true
+    }));
+    clearFieldError("customerPhone");
   };
 
   const focusFirstSlotOrSection = () => {
@@ -593,9 +781,12 @@ export function BookingExperience({
     setHasSubmitted(true);
     setSubmitErrorAlert(null);
 
+    const e164Phone = composeE164Phone(selectedCountry.dialCode, localPhone);
+    const trimmedCustomerName = customerName.trim();
+
     const validationErrors = validateBookingFields({
-      customerName,
-      customerPhone,
+      customerName: trimmedCustomerName,
+      customerPhone: e164Phone,
       generalNote
     });
     setFieldErrors(validationErrors);
@@ -643,8 +834,8 @@ export function BookingExperience({
             resourceId: selectedResource.id,
             startAt: selectedSlot.startAt,
             endAt: selectedSlot.endAt,
-            customerName: customerName.trim(),
-            customerPhone: normalizePhoneForValidation(customerPhone),
+            customerName: trimmedCustomerName,
+            customerPhone: e164Phone,
             ...(trimmedNote.length > 0 ? { generalNote: trimmedNote } : {})
           })
         }
@@ -731,6 +922,7 @@ export function BookingExperience({
   const handleResetForAnotherBooking = () => {
     liveStateRef.current.isConfirmed = false;
     liveStateRef.current.selectedSlot = null;
+    isNameComposingRef.current = false;
     setConfirmedSummary(null);
     setSelectedSlot(null);
     setRealtimeNotice(null);
@@ -738,7 +930,8 @@ export function BookingExperience({
     setSubmitErrorAlert(null);
     setSlotSelectionError(null);
     setCustomerName("");
-    setCustomerPhone("");
+    setPhoneCountryIso(DEFAULT_COUNTRY_ISO);
+    setLocalPhone("");
     setGeneralNote("");
     setFieldErrors({});
     setHasSubmitted(false);
@@ -800,7 +993,7 @@ export function BookingExperience({
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <Link
               href="/"
-              className="touch-target inline-flex shrink-0 items-center gap-1 rounded-xl border border-strong bg-surface px-3 py-2 text-sm font-medium text-primary transition-colors hover:border-accent hover:bg-accent-soft/60"
+              className="ui-press touch-target inline-flex shrink-0 items-center gap-1 rounded-xl border border-strong bg-surface px-3 py-2 text-sm font-medium text-primary hover:border-accent hover:bg-accent-soft/60"
             >
               <ChevronLeftIcon size={17} />
               <span>Inicio</span>
@@ -828,7 +1021,9 @@ export function BookingExperience({
             <span
               aria-hidden="true"
               className={`h-2 w-2 rounded-full ${
-                sseState === "connected" ? "bg-success" : "bg-border-strong"
+                sseState === "connected"
+                  ? "live-dot-pulse bg-success"
+                  : "bg-border-strong"
               }`}
             />
             <span>{sseLabel}</span>
@@ -841,18 +1036,20 @@ export function BookingExperience({
         tabIndex={-1}
         className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 sm:py-10"
       >
-        <h1 className="text-[1.75rem] font-bold leading-[1.2] tracking-[-0.025em] text-primary sm:text-[2rem]">
-          Elige tu horario
-        </h1>
-        <p className="mt-2 max-w-[65ch] text-base leading-[1.55] text-muted">
-          Consulta la disponibilidad actualizada al instante y aparta tu lugar en
-          pocos pasos.
-        </p>
+        <div className="ui-enter" style={enterDelay(0)}>
+          <h1 className="text-[1.75rem] font-bold leading-[1.2] tracking-[-0.025em] text-primary sm:text-[2rem]">
+            Elige tu horario
+          </h1>
+          <p className="mt-2 max-w-[65ch] text-base leading-[1.55] text-muted">
+            Consulta la disponibilidad actualizada al instante y aparta tu lugar en
+            pocos pasos.
+          </p>
+        </div>
 
         {confirmedSummary ? (
           <section
             aria-labelledby="booking-confirmed-heading"
-            className="mt-8 max-w-2xl rounded-2xl border border-success-border bg-surface p-6 sm:p-8"
+            className="ui-reveal mt-8 max-w-2xl rounded-2xl border border-success-border bg-surface p-6 sm:p-8"
           >
             <div className="flex items-start gap-3.5">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-success-border bg-success-bg text-success">
@@ -931,13 +1128,13 @@ export function BookingExperience({
               <button
                 type="button"
                 onClick={handleResetForAnotherBooking}
-                className="touch-target inline-flex items-center justify-center rounded-xl bg-accent px-5 py-3 text-base font-semibold text-accent-contrast transition-colors hover:bg-accent-hover"
+                className="ui-press touch-target inline-flex items-center justify-center rounded-xl bg-accent px-5 py-3 text-base font-semibold text-accent-contrast hover:bg-accent-hover"
               >
                 Hacer otra reserva
               </button>
               <Link
                 href="/"
-                className="touch-target inline-flex items-center justify-center rounded-xl border border-strong bg-surface px-4 py-3 text-base font-medium text-primary transition-colors hover:border-accent hover:bg-accent-soft/50"
+                className="ui-press touch-target inline-flex items-center justify-center rounded-xl border border-strong bg-surface px-4 py-3 text-base font-medium text-primary hover:border-accent hover:bg-accent-soft/50"
               >
                 Volver al inicio
               </Link>
@@ -951,7 +1148,7 @@ export function BookingExperience({
                   ref={conflictAlertRef}
                   role="alert"
                   tabIndex={-1}
-                  className="rounded-2xl border border-conflict-border bg-conflict-bg p-4 text-conflict sm:p-5"
+                  className="ui-reveal rounded-2xl border border-conflict-border bg-conflict-bg p-4 text-conflict sm:p-5"
                 >
                   <div className="flex items-start gap-3">
                     <AlertCircleIcon
@@ -972,7 +1169,10 @@ export function BookingExperience({
               ) : null}
 
               {/* Paso 1: Servicio */}
-              <fieldset className="rounded-2xl border border-subtle bg-surface p-5 sm:p-6">
+              <fieldset
+                style={enterDelay(40)}
+                className="ui-enter rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
+              >
                 <legend className="px-1 text-[1.375rem] font-semibold leading-[1.3] tracking-[-0.015em] text-primary">
                   1. Servicio
                 </legend>
@@ -997,7 +1197,8 @@ export function BookingExperience({
                         />
                         <label
                           htmlFor={inputId}
-                          className={`touch-target flex items-center justify-between gap-4 rounded-xl border px-4 py-3.5 transition-colors peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus ${
+                          aria-disabled={isGroup ? "true" : undefined}
+                          className={`ui-press touch-target flex items-center justify-between gap-4 rounded-xl border px-4 py-3.5 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus ${
                             isGroup
                               ? "cursor-not-allowed border-subtle bg-subtle text-muted"
                               : isSelected
@@ -1051,7 +1252,10 @@ export function BookingExperience({
 
               {/* Paso 2: Especialista o espacio (solo si hay más de 1 recurso) */}
               {showResourceStep ? (
-                <fieldset className="rounded-2xl border border-subtle bg-surface p-5 sm:p-6">
+                <fieldset
+                  style={enterDelay(80)}
+                  className="ui-enter rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
+                >
                   <legend className="px-1 text-[1.375rem] font-semibold leading-[1.3] tracking-[-0.015em] text-primary">
                     2. Especialista o espacio
                   </legend>
@@ -1077,7 +1281,7 @@ export function BookingExperience({
                           />
                           <label
                             htmlFor={inputId}
-                            className={`touch-target flex items-center gap-3 rounded-xl border px-4 py-3.5 transition-colors peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus ${
+                            className={`ui-press touch-target flex items-center gap-3 rounded-xl border px-4 py-3.5 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus ${
                               isSelected
                                 ? "cursor-pointer border-accent bg-accent-soft text-primary"
                                 : "cursor-pointer border-strong bg-surface text-primary hover:border-accent"
@@ -1116,7 +1320,8 @@ export function BookingExperience({
               {/* Paso 3: Fecha y horarios disponibles */}
               <section
                 aria-labelledby="step-schedule-heading"
-                className="rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
+                style={enterDelay(showResourceStep ? 120 : 80)}
+                className="ui-enter rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h2
@@ -1144,7 +1349,7 @@ export function BookingExperience({
                         type="button"
                         aria-pressed={isSelected}
                         onClick={() => handleDateChange(day.isoDate)}
-                        className={`touch-target flex min-h-[56px] min-w-[76px] shrink-0 flex-col items-center justify-center rounded-xl border px-3 py-2 text-center transition-colors ${
+                        className={`ui-press touch-target flex min-h-[56px] min-w-[76px] shrink-0 flex-col items-center justify-center rounded-xl border px-3 py-2 text-center ${
                           isSelected
                             ? "border-accent bg-accent text-accent-contrast"
                             : "border-strong bg-surface text-primary hover:border-accent hover:bg-accent-soft/50"
@@ -1204,7 +1409,7 @@ export function BookingExperience({
                 {realtimeNotice ? (
                   <div
                     role="alert"
-                    className="mt-4 rounded-xl border border-conflict-border bg-conflict-bg p-4 text-conflict"
+                    className="ui-reveal mt-4 rounded-xl border border-conflict-border bg-conflict-bg p-4 text-conflict"
                   >
                     <div className="flex items-start gap-2.5">
                       <AlertCircleIcon
@@ -1221,7 +1426,7 @@ export function BookingExperience({
                 {slotSelectionError ? (
                   <div
                     role="alert"
-                    className="mt-4 rounded-xl border border-conflict-border bg-conflict-bg p-3.5 text-conflict"
+                    className="ui-reveal mt-4 rounded-xl border border-conflict-border bg-conflict-bg p-3.5 text-conflict"
                   >
                     <div className="flex items-center gap-2.5">
                       <AlertCircleIcon
@@ -1260,7 +1465,7 @@ export function BookingExperience({
                   ) : slotsError ? (
                     <div
                       role="alert"
-                      className="rounded-xl border border-conflict-border bg-conflict-bg p-4 text-conflict"
+                      className="ui-reveal rounded-xl border border-conflict-border bg-conflict-bg p-4 text-conflict"
                     >
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex items-start gap-2.5">
@@ -1282,7 +1487,7 @@ export function BookingExperience({
                               announceResult: true
                             })
                           }
-                          className="touch-target inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-strong bg-surface px-4 py-2.5 text-sm font-semibold text-primary transition-colors hover:border-accent hover:bg-accent-soft/60"
+                          className="ui-press touch-target inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-strong bg-surface px-4 py-2.5 text-sm font-semibold text-primary hover:border-accent hover:bg-accent-soft/60"
                         >
                           <RefreshIcon size={16} />
                           <span>Reintentar</span>
@@ -1290,7 +1495,7 @@ export function BookingExperience({
                       </div>
                     </div>
                   ) : slots.length === 0 ? (
-                    <div className="rounded-xl border border-subtle bg-subtle p-5">
+                    <div className="ui-reveal rounded-xl border border-subtle bg-subtle p-5">
                       <p className="text-base font-semibold text-primary">
                         No quedan horarios libres en esta fecha
                       </p>
@@ -1303,7 +1508,7 @@ export function BookingExperience({
                         onClick={() =>
                           handleDateChange(addDaysToIsoDate(selectedDate, 1))
                         }
-                        className="touch-target mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl border border-strong bg-surface px-4 py-2.5 text-sm font-semibold text-primary transition-colors hover:border-accent hover:bg-accent-soft/60"
+                        className="ui-press touch-target mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl border border-strong bg-surface px-4 py-2.5 text-sm font-semibold text-primary hover:border-accent hover:bg-accent-soft/60"
                       >
                         <span>Ver el día siguiente</span>
                         <ChevronRightIcon size={16} />
@@ -1323,7 +1528,7 @@ export function BookingExperience({
                             data-slot-option="true"
                             aria-pressed={isSelected}
                             onClick={() => handleSelectSlot(slot)}
-                            className={`touch-target flex min-h-[48px] items-center justify-center rounded-xl border px-3 py-2.5 text-base font-semibold tabular-nums transition-colors ${
+                            className={`ui-press touch-target flex min-h-[48px] items-center justify-center rounded-xl border px-3 py-2.5 text-base font-semibold tabular-nums ${
                               isSelected
                                 ? "border-accent bg-accent text-accent-contrast"
                                 : "border-strong bg-surface text-primary hover:border-accent hover:bg-accent-soft/60"
@@ -1341,7 +1546,8 @@ export function BookingExperience({
               {/* Paso 4: Tus datos */}
               <section
                 aria-labelledby="step-details-heading"
-                className="rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
+                style={enterDelay(showResourceStep ? 160 : 120)}
+                className="ui-enter rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
               >
                 <h2
                   id="step-details-heading"
@@ -1355,7 +1561,7 @@ export function BookingExperience({
                     ref={submitErrorRef}
                     role="alert"
                     tabIndex={-1}
-                    className="mt-4 rounded-xl border border-conflict-border bg-conflict-bg p-4 text-conflict"
+                    className="ui-reveal mt-4 rounded-xl border border-conflict-border bg-conflict-bg p-4 text-conflict"
                   >
                     <div className="flex items-start gap-2.5">
                       <AlertCircleIcon
@@ -1388,6 +1594,7 @@ export function BookingExperience({
                       type="text"
                       autoComplete="name"
                       enterKeyHint="next"
+                      maxLength={MAX_CUSTOMER_NAME_LENGTH}
                       value={customerName}
                       aria-invalid={
                         fieldErrors.customerName ? "true" : "false"
@@ -1397,19 +1604,12 @@ export function BookingExperience({
                           ? "customer-name-error"
                           : undefined
                       }
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        setCustomerName(next);
-                        setTouchedFields((prev) => ({
-                          ...prev,
-                          customerName: true
-                        }));
-                        clearFieldError("customerName");
-                      }}
-                      onBlur={(e) =>
-                        handleFieldBlur("customerName", e.target.value)
-                      }
-                      className="touch-target mt-1.5 block w-full rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-base text-primary"
+                      onCompositionStart={handleNameCompositionStart}
+                      onCompositionEnd={handleNameCompositionEnd}
+                      onBeforeInput={handleNameBeforeInput}
+                      onChange={handleNameChange}
+                      onBlur={handleNameBlur}
+                      className="touch-target mt-1.5 block w-full rounded-[var(--radius-sm)] border border-strong bg-surface px-3.5 py-2.5 text-base text-primary"
                     />
                     {fieldErrors.customerName ? (
                       <p
@@ -1427,42 +1627,59 @@ export function BookingExperience({
                       htmlFor="customer-phone"
                       className="block text-base font-medium text-primary"
                     >
-                      Teléfono con código de país
+                      Teléfono
                     </label>
                     <p
                       id="customer-phone-hint"
                       className="mt-0.5 text-[0.8125rem] leading-[1.45] text-muted"
                     >
-                      Ejemplo: +52 55 0000 0101 (puedes escribir espacios o
-                      guiones).
+                      Solo números, sin código de país.
                     </p>
-                    <input
-                      ref={customerPhoneInputRef}
-                      id="customer-phone"
-                      name="customerPhone"
-                      type="tel"
-                      autoComplete="tel"
-                      inputMode="tel"
-                      enterKeyHint="next"
-                      value={customerPhone}
-                      aria-invalid={
-                        fieldErrors.customerPhone ? "true" : "false"
-                      }
-                      aria-describedby={phoneDescribedBy}
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        setCustomerPhone(next);
-                        setTouchedFields((prev) => ({
-                          ...prev,
-                          customerPhone: true
-                        }));
-                        clearFieldError("customerPhone");
-                      }}
-                      onBlur={(e) =>
-                        handleFieldBlur("customerPhone", e.target.value)
-                      }
-                      className="touch-target mt-1.5 block w-full rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-base text-primary tabular-nums"
-                    />
+                    <div className="mt-1.5 flex items-stretch gap-2">
+                      <label
+                        htmlFor="customer-phone-country"
+                        className="sr-only"
+                      >
+                        Código de país
+                      </label>
+                      <CountryCodeSelect
+                        id="customer-phone-country"
+                        value={phoneCountryIso}
+                        onChange={handlePhoneCountryChange}
+                        disabled={isSubmitting}
+                        hasError={Boolean(fieldErrors.customerPhone)}
+                      />
+                      <input
+                        ref={customerPhoneInputRef}
+                        id="customer-phone"
+                        name="customerPhone"
+                        type="tel"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        autoComplete="tel-national"
+                        enterKeyHint="next"
+                        placeholder="5500000101"
+                        maxLength={maxLocalPhoneDigits}
+                        value={localPhone}
+                        aria-invalid={
+                          fieldErrors.customerPhone ? "true" : "false"
+                        }
+                        aria-describedby={phoneDescribedBy}
+                        onBeforeInput={handlePhoneBeforeInput}
+                        onPaste={handlePhonePaste}
+                        onChange={handlePhoneChange}
+                        onBlur={() =>
+                          handleFieldBlur(
+                            "customerPhone",
+                            composeE164Phone(
+                              selectedCountry.dialCode,
+                              localPhone
+                            )
+                          )
+                        }
+                        className="touch-target block min-w-0 flex-1 rounded-[var(--radius-sm)] border border-strong bg-surface px-3.5 py-2.5 text-base text-primary tabular-nums placeholder:text-muted"
+                      />
+                    </div>
                     {fieldErrors.customerPhone ? (
                       <p
                         id="customer-phone-error"
@@ -1514,7 +1731,7 @@ export function BookingExperience({
                       onBlur={(e) =>
                         handleFieldBlur("generalNote", e.target.value)
                       }
-                      className="mt-1.5 block w-full rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-base text-primary"
+                      className="mt-1.5 block w-full rounded-[var(--radius-sm)] border border-strong bg-surface px-3.5 py-2.5 text-base text-primary"
                     />
                     {fieldErrors.generalNote ? (
                       <p
@@ -1554,7 +1771,7 @@ export function BookingExperience({
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="touch-target inline-flex w-full items-center justify-center rounded-xl bg-accent px-5 py-3.5 text-base font-semibold text-accent-contrast transition-colors hover:bg-accent-hover disabled:cursor-wait disabled:bg-accent-hover"
+                    className="ui-press touch-target inline-flex w-full items-center justify-center rounded-xl bg-accent px-5 py-3.5 text-base font-semibold text-accent-contrast hover:bg-accent-hover disabled:cursor-wait disabled:bg-accent-hover"
                   >
                     {isSubmitting ? "Reservando..." : "Confirmar reserva"}
                   </button>
@@ -1565,7 +1782,8 @@ export function BookingExperience({
             {/* Resumen lateral fijo en escritorio */}
             <aside
               aria-labelledby="booking-summary-heading"
-              className="hidden lg:sticky lg:top-6 lg:block"
+              style={enterDelay(140)}
+              className="ui-enter hidden lg:sticky lg:top-6 lg:block"
             >
               <div className="rounded-2xl border border-subtle bg-surface p-5">
                 <h2

@@ -98,7 +98,13 @@ Se emplea una sola familia tipográfica geométrica humanista de alta legibilida
 
 ---
 
-## 5. Formularios, Estados de Carga y Accesibilidad
+## 5. Formularios, Filtrado de Entrada, Movimiento y Accesibilidad
+
+### Selector de Código de País y Filtrado Estricto de Entrada
+- **Selector nativo con superficie personalizada (`CountryCodeSelect`):** la elección del prefijo internacional utiliza un elemento `<select autoComplete="tel-country-code">` transparente superpuesto sobre un contenedor compacto (`min-h-[48px]`, borde `--border-strong`, fondo `--bg-surface`, radio `--radius-sm`). La vista frontal presenta el código ISO-2 en mayúsculas (`MX`), el código de marcación en cifras tabulares (`+52`) y un chevrón vectorial, preservando navegación nativa de teclado, búsqueda por escritura, rueda de selección móvil y compatibilidad uniforme en todos los navegadores (incluido Firefox, sin depender de `appearance: base-select`).
+- **Catálogo E.164 sin duplicados ni emojis:** las opciones se dividen en `<optgroup label="Frecuentes">` y `<optgroup label="Todos los países">` (orden alfabético en español, formato `"México (+52)"`). Cada código ISO-2 aparece una sola vez en todo el selector para evitar opciones repetidas y distinguir territorios que comparten prefijo (`+1`, `+44`, `+7`).
+- **Teléfono nacional (`#customer-phone`):** declara `type="tel"`, `inputMode="numeric"`, `pattern="[0-9]*"` y `autoComplete="tel-national"`. Bloquea en `beforeinput` cualquier inserción no numérica, sanea el valor en `change` y ajusta dinámicamente la longitud máxima de dígitos locales (`15 - dígitosDelPrefijo`) para cumplir el límite ITU-T E.164. Al pegar o autocompletar un número con prefijo internacional (`+` o `00`), detecta automáticamente el país correspondiente y conserva únicamente los dígitos locales.
+- **Nombre de quien reserva (`#customer-name`):** admite exclusivamente letras Unicode (`\p{L}`), marcas combinantes (`\p{M}`) y espacios simples hasta 120 caracteres. Respeta ciclos de composición IME y teclas muertas (`compositionstart` / `compositionend`) para no interrumpir acentos ni diacríticos, bloqueando dígitos y símbolos tanto al teclear como al pegar.
 
 ### Validación Progresiva en Formularios
 - Cada campo obligatorio inicia con `aria-invalid="false"`.
@@ -112,10 +118,14 @@ Se emplea una sola familia tipográfica geométrica humanista de alta legibilida
 - **Avisos urgentes (`role="alert"`):** las colisiones `409 Conflict` y los fallos de envío al confirmar se presentan con `role="alert"` para que el lector de pantalla los comunique de inmediato.
 - **Ocultamiento visual accesible (`.visually-hidden`):** utiliza la regla canónica `.visually-hidden:where(:not(:focus-within, :active))` con `clip-path: inset(50%)`, manteniendo accesibles etiquetas auxiliares y permitiendo revelar cualquier elemento interno si recibe foco de teclado.
 
-### Bloques de Carga (*Skeletons*)
-- Mientras se consulta la disponibilidad de una nueva fecha o servicio, el contenedor activo declara `aria-busy="true"`.
-- Los marcadores `.skeleton-pulse` animan un barrido luminoso suave únicamente dentro de `@media (prefers-reduced-motion: no-preference)`. Si el sistema solicita reducir el movimiento, permanecen como bloques estáticos en `--bg-subtle`.
-- En modos de contraste forzado del sistema operativo (`@media (forced-colors: active)`), `.skeleton-pulse` desactiva el barrido, aplica borde `1px solid GrayText` y restringe `forced-color-adjust: none` exclusivamente a esos placeholders para no interferir con el resto de la página.
+### Política de Movimiento GPU-only y `prefers-reduced-motion`
+- **Composición exclusiva en GPU:** toda animación o micro-interacción opera únicamente sobre `opacity` y `transform` con curva `cubic-bezier(0.22, 1, 0.36, 1)`, sin animar propiedades de diseño (`height`, `width`, `top`, `left`, `margin`, `padding`), sin `backdrop-filter` animado y sin dependencias de animación en JavaScript (`CLS = 0`).
+- **Movimiento espacial por inclusión explícita (`@media (prefers-reduced-motion: no-preference)`):** no se aplica ningún reinicio global destructivo sobre `*` en `prefers-reduced-motion: reduce`, de modo que las transiciones no espaciales de color, borde y foco (`140ms`) se mantienen legibles. Las animaciones espaciales o cíclicas solo se activan cuando el sistema no solicita reducir el movimiento:
+  - `.ui-enter`: entrada suave de bloques (`opacity` + `translate3d(0, 10px, 0)`, `360ms`, retardo escalonado opcional mediante `--enter-delay`). Sin movimiento activo, los elementos aparecen directamente en su posición final.
+  - `.ui-reveal`: aparición breve para cambios de vista, confirmación y alertas dinámicas (`opacity` + `translate3d(0, 6px, 0)`, `240ms`).
+  - `.ui-press`: respuesta táctil sutil (`scale(0.985)` en `:active` solo bajo `no-preference`, conservando siempre transiciones de color y borde).
+  - `.live-dot-pulse`: pulso ligero por `opacity` y `scale` en el punto indicador de conexión en vivo.
+- **Bloques de carga (*Skeletons*):** mientras se consulta la disponibilidad de una nueva fecha o servicio, el contenedor activo declara `aria-busy="true"`. Los marcadores `.skeleton-pulse` pulsan suavemente solo mediante `opacity` dentro de `@media (prefers-reduced-motion: no-preference)`. En `@media (forced-colors: active)`, desactivan la animación, aplican borde `1px solid GrayText` y acotan `forced-color-adjust: none` exclusivamente a dichos marcadores.
 
 ---
 
@@ -129,7 +139,7 @@ La vista pública `/[slug]` abre una suscripción `EventSource` contra `/api/ten
 
 ### Recuperación Optimista al Enviar (`409 Conflict`)
 Si dos personas pulsan confirmar sobre el mismo horario casi al mismo instante y el servidor responde `409 Conflict` (`BOOKING_CONFLICT`), la interfaz nunca borra el trabajo de quien reservaba:
-1. **Conserva intactos** el nombre, teléfono, correo opcional y motivo o notas capturados en el formulario.
+1. **Conserva intactos** el nombre, el país seleccionado, el teléfono local y el motivo o nota capturados en el formulario.
 2. **Limpia únicamente** la selección del horario que acaba de ocuparse.
 3. **Muestra un bloque de alerta** (`role="alert"`, fondo `--state-conflict-bg`, borde completo `--state-conflict-border`, texto `--state-conflict`) redactado en español directo: explica que otra persona acaba de apartar ese horario y pide seleccionar una nueva hora disponible.
 4. **Recarga de inmediato** la disponibilidad actualizada para la fecha y el servicio elegidos, trasladando la atención a la cuadrícula de horarios libres para completar la reserva en un solo toque adicional.

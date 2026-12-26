@@ -5,7 +5,19 @@ import {
   formatPriceMxn,
   getUpcomingLocalDates
 } from "../src/lib/booking-format";
+import {
+  extractCountryAndLocalPhone,
+  getMaxLocalPhoneDigits,
+  sanitizeCustomerName,
+  sanitizePhoneDigits
+} from "../src/lib/booking-input";
 import { validateBookingFields } from "../src/lib/booking-validation";
+import {
+  COUNTRY_CALLING_CODES,
+  DEFAULT_COUNTRY_ISO,
+  findCountryByPhonePrefix,
+  getCountryByIso
+} from "../src/lib/country-calling-codes";
 
 const TZ_CDMX = "America/Mexico_City";
 const RESOURCE_A = "11111111-1111-4111-8111-111111111111";
@@ -224,6 +236,18 @@ describe("validateBookingFields", () => {
     expect(errors.customerName).toBeUndefined();
   });
 
+  it("rejects digits in customer name with the expected message", () => {
+    const errors = validateBookingFields({
+      customerName: "Ana123 Demo",
+      customerPhone: "+525500000104"
+    });
+
+    expect(errors.customerName).toBe(
+      "Usa solo letras y espacios para tu nombre."
+    );
+    expect(errors.customerPhone).toBeUndefined();
+  });
+
   it("rejects clinical or medical terms in generalNote", () => {
     const errors = validateBookingFields({
       customerName: "Lucía Demo",
@@ -234,5 +258,78 @@ describe("validateBookingFields", () => {
     expect(errors.generalNote).toBeDefined();
     expect(errors.customerName).toBeUndefined();
     expect(errors.customerPhone).toBeUndefined();
+  });
+});
+
+describe("COUNTRY_CALLING_CODES and findCountryByPhonePrefix", () => {
+  it("contains at least 200 unique uppercase ISO-2 entries, MX/+52 default, and zero emojis", () => {
+    expect(COUNTRY_CALLING_CODES.length).toBeGreaterThanOrEqual(200);
+    expect(DEFAULT_COUNTRY_ISO).toBe("MX");
+    expect(getCountryByIso(DEFAULT_COUNTRY_ISO)).toMatchObject({
+      iso: "MX",
+      dialCode: "+52"
+    });
+
+    const seenIsos = new Set<string>();
+    const emojiPattern = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+
+    for (const entry of COUNTRY_CALLING_CODES) {
+      expect(entry.iso).toMatch(/^[A-Z]{2}$/);
+      expect(seenIsos.has(entry.iso)).toBe(false);
+      seenIsos.add(entry.iso);
+      expect(entry.dialCode).toMatch(/^\+[1-9][0-9]{0,3}$/);
+      expect(emojiPattern.test(entry.name)).toBe(false);
+      expect(emojiPattern.test(entry.iso)).toBe(false);
+      expect(emojiPattern.test(entry.dialCode)).toBe(false);
+    }
+  });
+
+  it("resolves shared calling codes deterministically and honors fallbackIso", () => {
+    expect(findCountryByPhonePrefix("+64 21 000 0101")?.country.iso).toBe("NZ");
+    expect(findCountryByPhonePrefix("+7 900 000 0101")?.country.iso).toBe("RU");
+    expect(findCountryByPhonePrefix("+1 202 555 0101")?.country.iso).toBe("US");
+    expect(
+      findCountryByPhonePrefix("+1 416 555 0101", "CA")?.country.iso
+    ).toBe("CA");
+  });
+});
+
+describe("phone and customer name input helpers", () => {
+  it("enforces E.164 local digit budgets and strips non-digits", () => {
+    expect(getMaxLocalPhoneDigits("+52")).toBe(13);
+    expect(getMaxLocalPhoneDigits("+1")).toBe(14);
+    expect(sanitizePhoneDigits("abc 55-0000-0101!@#", "+52")).toBe(
+      "5500000101"
+    );
+    expect(sanitizePhoneDigits("12345678901234567890", "+52")).toHaveLength(13);
+    expect(sanitizePhoneDigits("12345678901234567890", "+1")).toHaveLength(14);
+  });
+
+  it("extracts country ISO and local digits from international or local strings", () => {
+    expect(extractCountryAndLocalPhone("+52 55 0000 0101")).toEqual({
+      countryIso: "MX",
+      localDigits: "5500000101"
+    });
+    expect(extractCountryAndLocalPhone("+34 600 000 101")).toEqual({
+      countryIso: "ES",
+      localDigits: "600000101"
+    });
+    expect(extractCountryAndLocalPhone("0052 55 0000 0101")).toEqual({
+      countryIso: "MX",
+      localDigits: "5500000101"
+    });
+    expect(extractCountryAndLocalPhone("55-0000-0101", "MX")).toEqual({
+      countryIso: "MX",
+      localDigits: "5500000101"
+    });
+  });
+
+  it("sanitizes customer names keeping accents/ñ and collapsing spaces", () => {
+    expect(sanitizeCustomerName("  Ana123!@#   María  Peña_99 ")).toBe(
+      "Ana María Peña "
+    );
+    expect(sanitizeCustomerName("José   Ángel  Nuñez")).toBe(
+      "José Ángel Nuñez"
+    );
   });
 });

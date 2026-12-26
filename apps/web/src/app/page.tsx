@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { CSSProperties } from "react";
 
 const DEMO_TENANTS = [
   {
@@ -66,6 +67,14 @@ function TenantIcon({ kind }: { kind: "fitness" | "clinic" }) {
   );
 }
 
+type EnterDelayStyle = CSSProperties & {
+  readonly "--enter-delay"?: string;
+};
+
+function enterDelay(ms: number): EnterDelayStyle {
+  return { "--enter-delay": `${ms}ms` };
+}
+
 export default function HomePage() {
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-primary">
@@ -100,23 +109,29 @@ export default function HomePage() {
       </header>
 
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-10 sm:px-6 sm:py-14">
-        <h1 className="text-[1.75rem] font-bold leading-[1.2] tracking-[-0.025em] text-primary sm:text-[2rem]">
-          Reserva tu lugar sin esperas
-        </h1>
-        <p className="mt-3 max-w-[65ch] text-base leading-[1.55] text-muted">
-          Abre cualquiera de los espacios de prueba para consultar horarios
-          libres en tiempo real y apartar una cita desde tu teléfono.
-        </p>
+        <div className="ui-enter" style={enterDelay(0)}>
+          <h1 className="text-[1.75rem] font-bold leading-[1.2] tracking-[-0.025em] text-primary sm:text-[2rem]">
+            Reserva tu lugar sin esperas
+          </h1>
+          <p className="mt-3 max-w-[65ch] text-base leading-[1.55] text-muted">
+            Abre cualquiera de los espacios de prueba para consultar horarios
+            libres en tiempo real y apartar una cita desde tu teléfono.
+          </p>
+        </div>
 
         <ul
           className="mt-8 flex flex-col gap-3.5"
           aria-label="Espacios de demostración disponibles"
         >
-          {DEMO_TENANTS.map((tenant) => (
-            <li key={tenant.slug}>
+          {DEMO_TENANTS.map((tenant, index) => (
+            <li
+              key={tenant.slug}
+              className="ui-enter"
+              style={enterDelay(60 + index * 60)}
+            >
               <Link
                 href={`/${tenant.slug}`}
-                className="touch-target group flex items-center justify-between gap-4 rounded-2xl border border-subtle bg-surface px-4 py-4 transition-colors hover:border-accent hover:bg-accent-soft/45 sm:px-5"
+                className="ui-press touch-target group flex items-center justify-between gap-4 rounded-2xl border border-subtle bg-surface px-4 py-4 hover:border-accent hover:bg-accent-soft/45 sm:px-5"
               >
                 <div className="flex items-start gap-3.5">
                   <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-accent transition-colors group-hover:bg-accent-soft">
@@ -156,7 +171,10 @@ export default function HomePage() {
           ))}
         </ul>
 
-        <p className="mt-8 text-[0.8125rem] leading-[1.45] text-muted">
+        <p
+          className="ui-enter mt-8 text-[0.8125rem] leading-[1.45] text-muted"
+          style={enterDelay(180)}
+        >
           Ambos negocios utilizan servicios, horarios y registros ficticios
           exclusivamente con fines de demostración.
         </p>

@@ -2,6 +2,7 @@ import {
   createBookingInputSchema,
   generalNoteSchema
 } from "@agenda-core/api";
+import { isValidCustomerNameCharacters } from "./booking-input";
 
 export type BookingFieldName =
   | "customerName"
@@ -20,6 +21,11 @@ const bookingFieldShape = createBookingInputSchema.innerType().shape;
 const customerNameFieldSchema = bookingFieldShape.customerName;
 const customerPhoneFieldSchema = bookingFieldShape.customerPhone;
 
+export const INVALID_CUSTOMER_NAME_CHARS_MESSAGE =
+  "Usa solo letras y espacios para tu nombre.";
+export const INVALID_CUSTOMER_PHONE_MESSAGE =
+  "Ingresa un número de teléfono válido (solo números, sin incluir el código de país).";
+
 export function normalizePhoneForValidation(raw: string): string {
   return raw.trim().replace(/[\s\-()]+/g, "");
 }
@@ -29,19 +35,22 @@ export function validateBookingFields(
 ): BookingFieldErrors {
   const errors: BookingFieldErrors = {};
 
-  const nameResult = customerNameFieldSchema.safeParse(values.customerName);
-  if (!nameResult.success) {
-    errors.customerName =
-      nameResult.error.issues[0]?.message ??
-      "Escribe tu nombre para registrar la reserva.";
+  const trimmedName = values.customerName.trim();
+  if (trimmedName.length > 0 && !isValidCustomerNameCharacters(trimmedName)) {
+    errors.customerName = INVALID_CUSTOMER_NAME_CHARS_MESSAGE;
+  } else {
+    const nameResult = customerNameFieldSchema.safeParse(trimmedName);
+    if (!nameResult.success) {
+      errors.customerName =
+        nameResult.error.issues[0]?.message ??
+        "Escribe tu nombre para registrar la reserva.";
+    }
   }
 
   const normalizedPhone = normalizePhoneForValidation(values.customerPhone);
   const phoneResult = customerPhoneFieldSchema.safeParse(normalizedPhone);
   if (!phoneResult.success) {
-    errors.customerPhone =
-      phoneResult.error.issues[0]?.message ??
-      "Ingresa un teléfono válido con código de país (por ejemplo, +525500000101).";
+    errors.customerPhone = INVALID_CUSTOMER_PHONE_MESSAGE;
   }
 
   if (values.generalNote !== undefined) {

@@ -87,6 +87,14 @@ export function ChevronRightIcon({ size = 18, ...props }: BookingIconProps) {
   );
 }
 
+export function ChevronDownIcon({ size = 18, ...props }: BookingIconProps) {
+  return (
+    <svg {...baseIconProps(size, props)}>
+      <path d="M6.5 9.5L12 15l5.5-5.5" />
+    </svg>
+  );
+}
+
 export function RefreshIcon({ size = 18, ...props }: BookingIconProps) {
   return (
     <svg {...baseIconProps(size, props)}>

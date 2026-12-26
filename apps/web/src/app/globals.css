@@ -23,6 +23,9 @@
   --state-success-bg: #ecf8f2;
   --state-success-border: #b7e4cc;
   --scrollbar-thumb: #737b78;
+  --radius-sm: 0.75rem;
+  --radius-md: 1rem;
+  --ease-out-fluid: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -97,47 +100,96 @@
     background-color: var(--bg-subtle);
     border-radius: 0.5rem;
   }
+
+  .ui-press {
+    transition-property: background-color, border-color, color;
+    transition-duration: 140ms;
+    transition-timing-function: var(--ease-out-fluid);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .ui-enter {
+    animation-name: ui-enter-fade-up;
+    animation-duration: 360ms;
+    animation-timing-function: var(--ease-out-fluid);
+    animation-fill-mode: both;
+    animation-delay: var(--enter-delay, 0ms);
+  }
+
+  .ui-reveal {
+    animation-name: ui-reveal-fade-up;
+    animation-duration: 240ms;
+    animation-timing-function: var(--ease-out-fluid);
+    animation-fill-mode: both;
+  }
+
+  .ui-press {
+    transition-property: transform, background-color, border-color, color;
+  }
+
+  .ui-press:where(:not(:disabled, [aria-disabled="true"])):active {
+    transform: scale(0.985);
+  }
+
+  .live-dot-pulse {
+    animation: live-dot-breathe 2.4s var(--ease-out-fluid) infinite;
+  }
+
   .skeleton-pulse {
-    background-image: linear-gradient(
-      90deg,
-      var(--bg-subtle) 0%,
-      var(--bg-canvas) 50%,
-      var(--bg-subtle) 100%
-    );
-    background-size: 200% 100%;
-    animation: skeleton-shimmer 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    animation: skeleton-opacity 1.5s var(--ease-out-fluid) infinite;
   }
 }
 
-@keyframes skeleton-shimmer {
-  0% {
-    background-position: 200% 0;
+@keyframes ui-enter-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
   }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-reveal-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes live-dot-breathe {
+  0%,
   100% {
-    background-position: -200% 0;
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes skeleton-opacity {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.48;
   }
 }
 
 @media (forced-colors: active) {
   .skeleton-pulse {
     forced-color-adjust: none;
-    background-image: none;
     background-color: Canvas;
     border: 1px solid GrayText;
     animation: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }
