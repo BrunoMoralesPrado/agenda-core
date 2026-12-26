@@ -7,7 +7,14 @@ import type {
   TenantCatalogResponse
 } from "@agenda-core/api";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingExperience } from "../src/components/booking/BookingExperience";
@@ -173,9 +180,11 @@ describe("BookingExperience UI", () => {
     expect(screen.getByRole("button", { name: "12:00" })).toBeInTheDocument();
 
     const nameInput = screen.getByLabelText("Tu nombre");
-    const phoneInput = screen.getByLabelText("Teléfono con código de país");
+    const countrySelect = screen.getByLabelText("Código de país");
+    const phoneInput = screen.getByLabelText("Teléfono");
     const noteInput = screen.getByLabelText("Motivo general o nota (opcional)");
 
+    expect(countrySelect).toHaveValue("MX");
     expect(nameInput).toHaveAttribute("aria-invalid", "false");
     expect(phoneInput).toHaveAttribute("aria-invalid", "false");
     expect(noteInput).toHaveAttribute("aria-invalid", "false");
@@ -210,11 +219,11 @@ describe("BookingExperience UI", () => {
     renderExperience();
 
     const nameInput = screen.getByLabelText("Tu nombre");
-    const phoneInput = screen.getByLabelText("Teléfono con código de país");
+    const phoneInput = screen.getByLabelText("Teléfono");
     const noteInput = screen.getByLabelText("Motivo general o nota (opcional)");
 
     await user.type(nameInput, "Andrea Demo");
-    await user.type(phoneInput, "+525500000201");
+    await user.type(phoneInput, "5500000201");
     await user.type(noteInput, "Primera sesión de fuerza");
     await user.click(screen.getByRole("button", { name: "10:00" }));
 
@@ -241,7 +250,7 @@ describe("BookingExperience UI", () => {
     );
 
     expect(nameInput).toHaveValue("Andrea Demo");
-    expect(phoneInput).toHaveValue("+525500000201");
+    expect(phoneInput).toHaveValue("5500000201");
     expect(noteInput).toHaveValue("Primera sesión de fuerza");
   });
 
@@ -261,10 +270,7 @@ describe("BookingExperience UI", () => {
 
     await user.click(screen.getByRole("button", { name: "10:00" }));
     await user.type(screen.getByLabelText("Tu nombre"), "Mateo Demo");
-    await user.type(
-      screen.getByLabelText("Teléfono con código de país"),
-      "+525500000202"
-    );
+    await user.type(screen.getByLabelText("Teléfono"), "5500000202");
 
     await user.click(screen.getByRole("button", { name: "Confirmar reserva" }));
 
@@ -371,12 +377,13 @@ describe("BookingExperience UI", () => {
     renderExperience();
 
     const nameInput = screen.getByLabelText("Tu nombre");
-    const phoneInput = screen.getByLabelText("Teléfono con código de país");
+    const countrySelect = screen.getByLabelText("Código de país");
+    const phoneInput = screen.getByLabelText("Teléfono");
     const noteInput = screen.getByLabelText("Motivo general o nota (opcional)");
 
     await user.click(screen.getByRole("button", { name: "10:00" }));
     await user.type(nameInput, "Elena Demo");
-    await user.type(phoneInput, "+525500000203");
+    await user.type(phoneInput, "5500000203");
     await user.type(noteInput, "Sesión de seguimiento");
 
     await user.click(screen.getByRole("button", { name: "Confirmar reserva" }));
@@ -391,7 +398,8 @@ describe("BookingExperience UI", () => {
     });
 
     expect(nameInput).toHaveValue("Elena Demo");
-    expect(phoneInput).toHaveValue("+525500000203");
+    expect(countrySelect).toHaveValue("MX");
+    expect(phoneInput).toHaveValue("5500000203");
     expect(noteInput).toHaveValue("Sesión de seguimiento");
 
     await user.click(screen.getByRole("button", { name: "11:00" }));
@@ -443,10 +451,7 @@ describe("BookingExperience UI", () => {
 
     await user.click(screen.getByRole("button", { name: "12:00" }));
     await user.type(screen.getByLabelText("Tu nombre"), "Diego Demo");
-    await user.type(
-      screen.getByLabelText("Teléfono con código de país"),
-      "+525500000204"
-    );
+    await user.type(screen.getByLabelText("Teléfono"), "5500000204");
     await user.type(
       screen.getByLabelText("Motivo general o nota (opcional)"),
       "Evaluación inicial"
@@ -470,12 +475,101 @@ describe("BookingExperience UI", () => {
 
     const nameInput = await screen.findByLabelText("Tu nombre");
     expect(nameInput).toHaveValue("");
-    expect(screen.getByLabelText("Teléfono con código de país")).toHaveValue(
-      ""
-    );
+    expect(screen.getByLabelText("Teléfono")).toHaveValue("");
     expect(
       screen.getByLabelText("Motivo general o nota (opcional)")
     ).toHaveValue("");
     expect(nameInput).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it("sanitizes name and phone inputs while typing", async () => {
+    const user = userEvent.setup();
+    renderExperience();
+
+    const nameInput = screen.getByLabelText("Tu nombre");
+    const phoneInput = screen.getByLabelText("Teléfono");
+
+    await user.type(nameInput, "Ana123!@# María");
+    await user.type(phoneInput, "abc55-0000!0101xyz");
+
+    expect(nameInput).toHaveValue("Ana María");
+    expect(phoneInput).toHaveValue("5500000101");
+  });
+
+  it("composes E.164 phone from selected country ES (+34) on POST", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+
+    const createdBooking: BookingResponse = {
+      id: BOOKING_ID,
+      tenantId: TENANT_ID,
+      serviceId: SERVICE_1_ID,
+      resourceId: RESOURCE_1_ID,
+      mode: "one_to_one",
+      startAt: SLOT_10.startAt,
+      endAt: SLOT_10.endAt,
+      customerName: "Lucía Demo",
+      customerPhone: "+34600000101",
+      generalNote: null,
+      status: "confirmed",
+      createdAt: "2026-12-28T15:25:00.000Z"
+    };
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(createdBooking, 201));
+
+    renderExperience();
+
+    await user.click(screen.getByRole("button", { name: "10:00" }));
+    await user.type(screen.getByLabelText("Tu nombre"), "Lucía Demo");
+    await user.selectOptions(screen.getByLabelText("Código de país"), "ES");
+    await user.type(screen.getByLabelText("Teléfono"), "600000101");
+    await user.click(screen.getByRole("button", { name: "Confirmar reserva" }));
+
+    await screen.findByRole("heading", {
+      name: "Tu reserva quedó registrada"
+    });
+
+    const postCall = fetchMock.mock.calls[0];
+    expect(postCall).toBeDefined();
+    const requestInit = postCall?.[1];
+    const sentBody = JSON.parse(String(requestInit?.body)) as {
+      customerPhone: string;
+    };
+    expect(sentBody.customerPhone).toBe("+34600000101");
+  });
+
+  it("auto-switches country on full international paste and preserves country on partial local paste", async () => {
+    const user = userEvent.setup();
+    renderExperience();
+
+    const countrySelect = screen.getByLabelText("Código de país");
+    const phoneInput = screen.getByLabelText("Teléfono") as HTMLInputElement;
+
+    expect(countrySelect).toHaveValue("MX");
+
+    // 1) Full international paste -> switches country to ES and populates local digits
+    fireEvent.paste(phoneInput, {
+      clipboardData: {
+        getData: () => "+34 600 000 101"
+      }
+    });
+
+    expect(countrySelect).toHaveValue("ES");
+    expect(phoneInput).toHaveValue("600000101");
+
+    // 2) Reset to MX with existing digits and paste "0012" without selecting all
+    await user.selectOptions(countrySelect, "MX");
+    await user.clear(phoneInput);
+    await user.type(phoneInput, "551234");
+    phoneInput.setSelectionRange(6, 6);
+
+    fireEvent.paste(phoneInput, {
+      clipboardData: {
+        getData: () => "0012"
+      }
+    });
+
+    expect(countrySelect).toHaveValue("MX");
+    expect(phoneInput).toHaveValue("5512340012");
   });
 });
