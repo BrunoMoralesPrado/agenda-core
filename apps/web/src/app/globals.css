@@ -3,29 +3,38 @@
 @tailwind utilities;
 
 :root {
-  --bg-canvas: #f8fafc;
+  color-scheme: light;
+  --bg-canvas: #f7f6f2;
   --bg-surface: #ffffff;
-  --text-primary: #0f172a;
-  --text-muted: #475569;
-  --border-subtle: #cbd5e1;
-  --accent: #0f766e;
+  --bg-subtle: #f0eee8;
+  --border-subtle: #e2e0d8;
+  --border-strong: #858d8a;
+  --text-primary: #141918;
+  --text-muted: #525b58;
+  --accent: #0d6e66;
+  --accent-hover: #095650;
+  --accent-soft: #e9f4f2;
   --accent-contrast: #ffffff;
-  --ring-focus: #0284c7;
-  --state-conflict: #b91c1c;
-  --state-conflict-bg: #fef2f2;
+  --ring-focus: #0d6e66;
+  --state-conflict: #b42318;
+  --state-conflict-bg: #fef3f2;
+  --state-conflict-border: #fecdca;
+  --state-success: #157347;
+  --state-success-bg: #ecf8f2;
+  --state-success-border: #b7e4cc;
+  --scrollbar-thumb: #737b78;
 }
 
 @layer base {
   html {
+    color-scheme: light;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family:
-      system-ui,
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      Roboto,
-      sans-serif;
+    font-family: var(--font-sans), system-ui, sans-serif;
+    accent-color: var(--accent);
+    caret-color: var(--accent);
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--bg-subtle);
     -webkit-text-size-adjust: 100%;
   }
 
@@ -35,11 +44,23 @@
     color: var(--text-primary);
   }
 
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text-primary);
+  }
+
   /* Evita zoom automático al enfocar campos en iOS Safari */
   input,
   select,
   textarea {
     font-size: max(16px, 1rem);
+    caret-color: var(--accent);
+  }
+
+  input:where(:user-invalid, [aria-invalid="true"]),
+  select:where(:user-invalid, [aria-invalid="true"]),
+  textarea:where(:user-invalid, [aria-invalid="true"]) {
+    border-color: var(--state-conflict);
   }
 
   :focus-visible {
@@ -49,10 +70,64 @@
 }
 
 @layer utilities {
-  /* Objetivo táctil mínimo recomendado para controles interactivos en móvil (44x44 px) */
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border-width: 0;
+  }
+
   .touch-target {
-    min-width: 44px;
-    min-height: 44px;
+    min-block-size: 48px;
+    min-inline-size: 44px;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .skeleton-pulse {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bg-subtle);
+    border-radius: 0.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-pulse {
+    background-image: linear-gradient(
+      90deg,
+      var(--bg-subtle) 0%,
+      var(--bg-canvas) 50%,
+      var(--bg-subtle) 100%
+    );
+    background-size: 200% 100%;
+    animation: skeleton-shimmer 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .skeleton-pulse {
+    forced-color-adjust: none;
+    background-image: none;
+    background-color: Canvas;
+    border: 1px solid GrayText;
+    animation: none;
   }
 }
 
