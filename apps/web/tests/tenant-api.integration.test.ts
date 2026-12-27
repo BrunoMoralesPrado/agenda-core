@@ -236,6 +236,10 @@ describe("Tenant HTTP API integration (PostgreSQL app_user)", () => {
           [createdTenantIds]
         );
         await adminConn.pool.query(
+          "DELETE FROM group_sessions WHERE tenant_id = ANY($1::uuid[])",
+          [createdTenantIds]
+        );
+        await adminConn.pool.query(
           "DELETE FROM tenants WHERE id = ANY($1::uuid[])",
           [createdTenantIds]
         );
@@ -486,7 +490,7 @@ describe("Tenant HTTP API integration (PostgreSQL app_user)", () => {
       ).toBe("INVALID_TIME_SLOT");
     });
 
-    it("returns 400 UNSUPPORTED_SERVICE_MODE when service is group", async () => {
+    it("returns 201 and creates a group booking when service is group", async () => {
       const start = localDateTimeToUtc(TEST_DATE, "13:00", TEST_TIMEZONE);
       const end = localDateTimeToUtc(TEST_DATE, "14:00", TEST_TIMEZONE);
 
@@ -502,10 +506,11 @@ describe("Tenant HTTP API integration (PostgreSQL app_user)", () => {
         tenantContext(tenantA.slug)
       );
 
-      expect(response.status).toBe(400);
-      expect(
-        apiErrorResponseSchema.parse(await response.json()).code
-      ).toBe("UNSUPPORTED_SERVICE_MODE");
+      expect(response.status).toBe(201);
+      const body = bookingResponseSchema.parse(await response.json());
+      expect(body.mode).toBe("group");
+      expect(body.status).toBe("pending");
+      expect(body.serviceId).toBe(tenantA.groupServiceId);
     });
 
     it("ignores forged mode='group' for one_to_one service and rejects overlapping second booking with 409", async () => {
