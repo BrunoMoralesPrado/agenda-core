@@ -28,17 +28,19 @@ graph TD
 Toda la persistencia y la mensajería interna operan sobre una sola instancia de **PostgreSQL** con **Drizzle ORM**:
 
 - **Sin infraestructura duplicada:** no se utilizan Redis, BullMQ ni bases documentales externas.
-- **Outbox transaccional con `pg-boss`:** los trabajos en segundo plano (recordatorios 24 h / 2 h antes de la cita, expiración de bloqueos temporales y entregas salientes) viven en el mismo motor PostgreSQL. Confirmar una reserva y encolar sus trabajos asociados ocurre dentro de la misma transacción SQL atómica.
+- **Esquema `pgboss` dedicado:** el script de bootstrap crea el esquema `pgboss` con `AUTHORIZATION app_user` para que `apps/worker` inicialice y opere las tablas internas de `pg-boss` bajo el rol restringido `app_user` (`NOBYPASSRLS`), sin requerir permisos DDL sobre `public`.
+- **Outbox transaccional (`outbox_events`) con `pg-boss`:** crear, confirmar, cancelar o expirar una reserva inserta o cancela sus eventos en `outbox_events` (`whatsapp_booking_confirmation`, `booking_expire_pending`, `booking_reminder_24h`, `booking_reminder_2h`, `whatsapp_booking_cancelled`) dentro de la misma transacción SQL atómica y bajo RLS. El proceso `apps/worker` reclama lotes vencidos con `FOR UPDATE SKIP LOCKED`, los publica en `pg-boss` y ejecuta entregas salientes, recordatorios y expiración automática de reservas `pending` según `bookings.expires_at`.
 
 ## 3. Aislamiento Multi-Tenant Estricto (Defensa en Profundidad)
 
 Todos los negocios comparten esquema físico bajo aislamiento fuerte garantizado por PostgreSQL:
 
-1. **Columna `tenant_id` obligatoria:** toda tabla operativa (`resources`, `services`, `bookings`) incluye `tenant_id` con referencia a `tenants(id)`.
+1. **Columna `tenant_id` obligatoria:** toda tabla operativa (`resources`, `services`, `bookings`, `working_schedules`, `schedule_blocks`, `group_sessions`, `outbox_events`, `tenant_whatsapp_configs`, `whatsapp_messages`) incluye `tenant_id` con referencia a `tenants(id)`.
 2. **Separación de roles de base de datos:**
    - Las migraciones y tareas administrativas se ejecutan con `DATABASE_MIGRATION_URL` (rol propietario).
    - La aplicación web, el worker y las pruebas se conectan mediante `DATABASE_URL` usando el rol restringido `app_user` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).
    - Sobre la tabla `tenants`, `app_user` solo posee permiso `SELECT` en columnas públicas (`id`, `slug`, `name`, `timezone`, `niche`) para resolver rutas `/[slug]`, sin permisos de escritura.
+   - Para webhooks entrantes de Meta donde solo se recibe `phone_number_id` antes de conocer el negocio, la función `SECURITY DEFINER` `public.resolve_tenant_by_whatsapp_phone_number_id(text)` (`SET search_path = public, pg_temp`, `REVOKE ALL FROM PUBLIC`, `GRANT EXECUTE TO app_user`) devuelve exclusivamente el `tenant_id` correspondiente sin exponer `tenant_whatsapp_configs` fuera de RLS.
 3. **Row-Level Security forzada y fail-closed:**
    - Cada tabla operativa activa `ENABLE ROW LEVEL SECURITY` y `FORCE ROW LEVEL SECURITY`.
    - Las políticas para `app_user` evalúan `USING` y `WITH CHECK` contra:
@@ -49,14 +51,17 @@ Todos los negocios comparten esquema físico bajo aislamiento fuerte garantizado
 4. **Contexto por transacción (`withTenant`):**
    - El helper `withTenant(db, tenantId, fn)` valida que `tenantId` sea un UUID bien formado, abre una transacción y fija `SELECT set_config('app.tenant_id', tenantId, true)` con alcance estrictamente local a esa transacción, evitando contaminación en el pool de conexiones.
 5. **Llaves foráneas compuestas cross-tenant:**
-   - `resources` y `services` declaran restricciones `UNIQUE (tenant_id, id)`.
-   - `bookings` referencia `(tenant_id, resource_id)` y `(tenant_id, service_id)` mediante llaves foráneas compuestas, impidiendo vincular un recurso o servicio perteneciente a otro negocio incluso con privilegios administrativos (`SQLSTATE 23503`).
+   - `resources`, `services`, `group_sessions` y `bookings` declaran restricciones `UNIQUE (tenant_id, id)`.
+   - `bookings`, `working_schedules`, `schedule_blocks`, `group_sessions`, `outbox_events` y `whatsapp_messages` referencian recursos, servicios, sesiones grupales o reservas mediante llaves foráneas compuestas con `tenant_id`, impidiendo vínculos cruzados entre negocios incluso con privilegios administrativos (`SQLSTATE 23503`).
 6. **Verificación continua:** toda tabla nueva debe acompañarse de pruebas de integración contra PostgreSQL real que comprueben lectura aislada, bloqueo de mutaciones cruzadas y comportamiento fail-closed sin contexto.
 
-## 4. Integridad de Reservas y Control de Concurrencia
+## 4. Integridad de Reservas, Horarios y Control de Concurrencia
 
 La prevención de sobrecupo y doble reserva reside en restricciones e invariantes del motor de base de datos, nunca en verificaciones previas en memoria (`SELECT` antes de `INSERT`):
 
+- **Horarios laborales y bloqueos (`working_schedules` y `schedule_blocks`):**
+  - `working_schedules` define ventanas locales `HH:mm` por día de la semana (`0..6`) específicas por `resource_id` o globales del negocio (`resource_id IS NULL`), soportando turnos partidos y días cerrados; si un negocio aún no configura filas, se aplica la ventana por defecto `09:00–19:00`.
+  - `schedule_blocks` registra intervalos semiabiertos `tstzrange` indexados con GiST para mantenimiento, ausencias o cierres puntuales por recurso o a nivel negocio. Tanto el cálculo de disponibilidad como `POST /api/tenants/[slug]/bookings` rechazan intervalos fuera de ventana activa o traslapados con bloqueos.
 - **Citas individuales (`mode = 'one_to_one'`):**
   - El horario se almacena en una columna `tstzrange` con restricción `CHECK` que exige intervalos no vacíos y semiabiertos `[inicio, fin)` (`lower_inc(time_slot) AND NOT upper_inc(time_slot)`), permitiendo citas contiguas como `[10:00, 11:00)` y `[11:00, 12:00)` sin falso conflicto.
   - Con la extensión `btree_gist`, la restricción parcial `bookings_one_to_one_no_overlap` impide traslapes para un mismo negocio y recurso cuando la cita está activa:
@@ -68,13 +73,14 @@ La prevención de sobrecupo y doble reserva reside en restricciones e invariante
     ) WHERE (status IN ('pending', 'confirmed') AND mode = 'one_to_one')
     ```
   - Al cancelar o expirar una reserva (`status IN ('cancelled', 'expired')`), el registro deja de participar en el índice parcial y libera el horario de inmediato conservando trazabilidad histórica.
-  - **Prevención de deadlocks GiST bajo alta contención:** cuando decenas de transacciones paralelas intentan insertar el mismo rango en un índice GiST, PostgreSQL puede producir interbloqueos cíclicos de `ShareLock` (`SQLSTATE 40P01`). Para serializar ordenadamente los intentos concurrentes sobre el mismo recurso sin perder la garantía declarativa del constraint, `createBooking` adquiere primero un bloqueo transaccional liviano:
+  - **Serialización por recurso y prevención de deadlocks GiST:** bajo alta contención concurrente sobre un mismo índice GiST o al mezclar reservas individuales y sesiones grupales en el mismo recurso, `createBooking` adquiere primero un bloqueo transaccional por `(tenant_id, resource_id)`:
     ```sql
     SELECT pg_advisory_xact_lock(hashtext(tenant_id), hashtext(resource_id));
     ```
-    Así, la primera transacción confirma la cita y las demás reciben de forma determinista la violación de exclusión `23P01`, traducida a `BookingConflictError` (`409 Conflict`).
-- **Clases y sesiones grupales (`mode = 'group'`):**
-  - El control de cupo se resuelve de forma atómica en base de datos mediante actualización condicional (`UPDATE ... SET booked = booked + 1 WHERE id = $1 AND booked < capacity RETURNING *`) o bloqueo explícito de fila (`SELECT ... FOR UPDATE`), rechazando cualquier incremento por encima de `capacity`.
+    Esto evita interbloqueos cíclicos `40P01`, garantiza exclusión mutua entre citas `one_to_one` y sesiones grupales activas (`booked_count > 0`) sobre el mismo recurso y traduce cualquier colisión a `BookingConflictError` (`409 Conflict`).
+- **Clases y sesiones grupales (`mode = 'group'` y `group_sessions`):**
+  - `group_sessions` materializa cada sesión por `(tenant_id, resource_id, service_id, time_slot)` con `CHECK (capacity > 1)` y `CHECK (booked_count >= 0 AND booked_count <= capacity)`.
+  - Bajo el `pg_advisory_xact_lock` del recurso, `createBooking` verifica ausencia de citas `one_to_one` activas u otras clases grupales ocupadas en horarios traslapados, asegura la fila con `INSERT ... ON CONFLICT DO NOTHING` e incrementa el cupo de forma atómica (`UPDATE group_sessions SET booked_count = booked_count + 1 WHERE ... AND booked_count < capacity RETURNING *`). Si no quedan lugares, responde `409 Conflict`; al cancelar o expirar una reserva grupal vinculada por `(tenant_id, group_session_id)`, `booked_count` se decrementa en la misma transacción.
 
 ## 5. Manejo de Zonas Horarias
 
