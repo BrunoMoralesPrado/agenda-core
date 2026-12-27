@@ -9,7 +9,9 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -17,6 +19,45 @@ import {
   uuid
 } from "drizzle-orm/pg-core";
 import { tstzrange } from "./types/tstzrange";
+
+export const OUTBOX_EVENT_TYPES = [
+  "booking_reminder_24h",
+  "booking_reminder_2h",
+  "booking_expire_pending",
+  "whatsapp_booking_confirmation",
+  "whatsapp_booking_cancelled"
+] as const;
+export type OutboxEventType = (typeof OUTBOX_EVENT_TYPES)[number];
+
+export const OUTBOX_EVENT_STATUSES = [
+  "pending",
+  "dispatched",
+  "processed",
+  "failed",
+  "cancelled"
+] as const;
+export type OutboxEventStatus = (typeof OUTBOX_EVENT_STATUSES)[number];
+
+export const WHATSAPP_MESSAGE_DIRECTIONS = ["inbound", "outbound"] as const;
+export type WhatsappMessageDirection =
+  (typeof WHATSAPP_MESSAGE_DIRECTIONS)[number];
+
+export const WHATSAPP_MESSAGE_CHANNELS = [
+  "whatsapp_cloud",
+  "wa_me_fallback",
+  "email_fallback"
+] as const;
+export type WhatsappMessageChannel = (typeof WHATSAPP_MESSAGE_CHANNELS)[number];
+
+export const WHATSAPP_MESSAGE_STATUSES = [
+  "received",
+  "queued",
+  "sent",
+  "fallback",
+  "failed",
+  "ignored"
+] as const;
+export type WhatsappMessageStatus = (typeof WHATSAPP_MESSAGE_STATUSES)[number];
 
 export const tenants = pgTable(
   "tenants",
@@ -82,6 +123,125 @@ export const services = pgTable(
   ]
 );
 
+export const workingSchedules = pgTable(
+  "working_schedules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    resourceId: uuid("resource_id"),
+    dayOfWeek: integer("day_of_week").notNull(),
+    startTime: text("start_time").notNull(),
+    endTime: text("end_time").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    foreignKey({
+      name: "working_schedules_tenant_resource_fk",
+      columns: [t.tenantId, t.resourceId],
+      foreignColumns: [resources.tenantId, resources.id]
+    }).onDelete("cascade"),
+    index("working_schedules_tenant_resource_day_idx").on(
+      t.tenantId,
+      t.resourceId,
+      t.dayOfWeek
+    ),
+    check(
+      "working_schedules_day_of_week_check",
+      sql`${t.dayOfWeek} BETWEEN 0 AND 6`
+    ),
+    check(
+      "working_schedules_start_time_check",
+      sql`${t.startTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`
+    ),
+    check(
+      "working_schedules_end_time_check",
+      sql`${t.endTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`
+    ),
+    check(
+      "working_schedules_time_order_check",
+      sql`${t.startTime} < ${t.endTime}`
+    )
+  ]
+);
+
+export const scheduleBlocks = pgTable(
+  "schedule_blocks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    resourceId: uuid("resource_id"),
+    blockSlot: tstzrange("block_slot").notNull(),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    foreignKey({
+      name: "schedule_blocks_tenant_resource_fk",
+      columns: [t.tenantId, t.resourceId],
+      foreignColumns: [resources.tenantId, resources.id]
+    }).onDelete("cascade"),
+    check(
+      "schedule_blocks_slot_bounds_check",
+      sql`NOT isempty(${t.blockSlot}) AND lower_inc(${t.blockSlot}) AND NOT upper_inc(${t.blockSlot})`
+    )
+  ]
+);
+
+export const groupSessions = pgTable(
+  "group_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    resourceId: uuid("resource_id").notNull(),
+    serviceId: uuid("service_id").notNull(),
+    timeSlot: tstzrange("time_slot").notNull(),
+    capacity: integer("capacity").notNull(),
+    bookedCount: integer("booked_count").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    unique("group_sessions_tenant_id_id_unique").on(t.tenantId, t.id),
+    unique("group_sessions_slot_unique").on(
+      t.tenantId,
+      t.resourceId,
+      t.serviceId,
+      t.timeSlot
+    ),
+    foreignKey({
+      name: "group_sessions_tenant_resource_fk",
+      columns: [t.tenantId, t.resourceId],
+      foreignColumns: [resources.tenantId, resources.id]
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "group_sessions_tenant_service_fk",
+      columns: [t.tenantId, t.serviceId],
+      foreignColumns: [services.tenantId, services.id]
+    }).onDelete("restrict"),
+    check(
+      "group_sessions_time_slot_bounds_check",
+      sql`NOT isempty(${t.timeSlot}) AND lower_inc(${t.timeSlot}) AND NOT upper_inc(${t.timeSlot})`
+    ),
+    check("group_sessions_capacity_check", sql`${t.capacity} > 1`),
+    check(
+      "group_sessions_booked_count_check",
+      sql`${t.bookedCount} >= 0 AND ${t.bookedCount} <= ${t.capacity}`
+    )
+  ]
+);
+
 export const bookings = pgTable(
   "bookings",
   {
@@ -100,11 +260,14 @@ export const bookings = pgTable(
     customerName: text("customer_name").notNull(),
     customerPhone: text("customer_phone").notNull(),
     generalNote: text("general_note"),
+    expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
+    groupSessionId: uuid("group_session_id"),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .defaultNow()
       .notNull()
   },
   (t) => [
+    unique("bookings_tenant_id_id_unique").on(t.tenantId, t.id),
     foreignKey({
       name: "bookings_tenant_resource_fk",
       columns: [t.tenantId, t.resourceId],
@@ -115,10 +278,152 @@ export const bookings = pgTable(
       columns: [t.tenantId, t.serviceId],
       foreignColumns: [services.tenantId, services.id]
     }).onDelete("restrict"),
+    foreignKey({
+      name: "bookings_tenant_group_session_fk",
+      columns: [t.tenantId, t.groupSessionId],
+      foreignColumns: [groupSessions.tenantId, groupSessions.id]
+    }).onDelete("restrict"),
     check("bookings_mode_check", sql`${t.mode} IN ('one_to_one', 'group')`),
     check(
       "bookings_status_check",
       sql`${t.status} IN ('pending', 'confirmed', 'cancelled', 'expired')`
+    )
+  ]
+);
+
+export const outboxEvents = pgTable(
+  "outbox_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    bookingId: uuid("booking_id"),
+    eventType: text("event_type").$type<OutboxEventType>().notNull(),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    status: text("status")
+      .$type<OutboxEventStatus>()
+      .notNull()
+      .default("pending"),
+    runAt: timestamp("run_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    dispatchedAt: timestamp("dispatched_at", {
+      withTimezone: true,
+      mode: "date"
+    }),
+    processedAt: timestamp("processed_at", {
+      withTimezone: true,
+      mode: "date"
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    unique("outbox_events_tenant_booking_event_unique").on(
+      t.tenantId,
+      t.bookingId,
+      t.eventType
+    ),
+    foreignKey({
+      name: "outbox_events_tenant_booking_fk",
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id]
+    }).onDelete("cascade"),
+    check(
+      "outbox_events_event_type_check",
+      sql`${t.eventType} IN ('booking_reminder_24h', 'booking_reminder_2h', 'booking_expire_pending', 'whatsapp_booking_confirmation', 'whatsapp_booking_cancelled')`
+    ),
+    check(
+      "outbox_events_status_check",
+      sql`${t.status} IN ('pending', 'dispatched', 'processed', 'failed', 'cancelled')`
+    ),
+    check("outbox_events_attempts_check", sql`${t.attempts} >= 0`)
+  ]
+);
+
+export const tenantWhatsappConfigs = pgTable(
+  "tenant_whatsapp_configs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .unique()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    phoneNumberId: text("phone_number_id").unique(),
+    displayPhoneE164: text("display_phone_e164"),
+    fallbackEmail: text("fallback_email"),
+    isVerified: boolean("is_verified").notNull().default(false),
+    dailyQuotaLimit: integer("daily_quota_limit").notNull().default(100),
+    dailySentCount: integer("daily_sent_count").notNull().default(0),
+    quotaWindowDate: text("quota_window_date")
+      .notNull()
+      .default(sql`to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD')`),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    check(
+      "tenant_whatsapp_configs_daily_quota_limit_check",
+      sql`${t.dailyQuotaLimit} >= 0`
+    ),
+    check(
+      "tenant_whatsapp_configs_daily_sent_count_check",
+      sql`${t.dailySentCount} >= 0`
+    )
+  ]
+);
+
+export const whatsappMessages = pgTable(
+  "whatsapp_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    bookingId: uuid("booking_id"),
+    wamid: text("wamid"),
+    direction: text("direction").$type<WhatsappMessageDirection>().notNull(),
+    channel: text("channel").$type<WhatsappMessageChannel>().notNull(),
+    recipientPhone: text("recipient_phone").notNull(),
+    bodyPreview: text("body_preview").notNull(),
+    status: text("status").$type<WhatsappMessageStatus>().notNull(),
+    fallbackUrl: text("fallback_url"),
+    providerResponse: jsonb("provider_response").$type<Record<
+      string,
+      unknown
+    > | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    foreignKey({
+      name: "whatsapp_messages_tenant_booking_fk",
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id]
+    }).onDelete("set null"),
+    check(
+      "whatsapp_messages_direction_check",
+      sql`${t.direction} IN ('inbound', 'outbound')`
+    ),
+    check(
+      "whatsapp_messages_channel_check",
+      sql`${t.channel} IN ('whatsapp_cloud', 'wa_me_fallback', 'email_fallback')`
+    ),
+    check(
+      "whatsapp_messages_status_check",
+      sql`${t.status} IN ('received', 'queued', 'sent', 'fallback', 'failed', 'ignored')`
     )
   ]
 );
@@ -132,5 +437,27 @@ export type NewResource = typeof resources.$inferInsert;
 export type Service = typeof services.$inferSelect;
 export type NewService = typeof services.$inferInsert;
 
+export type WorkingSchedule = typeof workingSchedules.$inferSelect;
+export type NewWorkingSchedule = typeof workingSchedules.$inferInsert;
+
+export type ScheduleBlock = typeof scheduleBlocks.$inferSelect;
+export type NewScheduleBlock = typeof scheduleBlocks.$inferInsert;
+
+export type GroupSession = typeof groupSessions.$inferSelect;
+export type NewGroupSession = typeof groupSessions.$inferInsert;
+
 export type Booking = typeof bookings.$inferSelect;
 export type NewBooking = typeof bookings.$inferInsert;
+
+export type OutboxEvent = typeof outboxEvents.$inferSelect;
+export type NewOutboxEvent = typeof outboxEvents.$inferInsert;
+
+export type TenantWhatsappConfig = typeof tenantWhatsappConfigs.$inferSelect;
+export type NewTenantWhatsappConfig = typeof tenantWhatsappConfigs.$inferInsert;
+export type TenantWhatsAppConfig = TenantWhatsappConfig;
+export type NewTenantWhatsAppConfig = NewTenantWhatsappConfig;
+
+export type WhatsappMessage = typeof whatsappMessages.$inferSelect;
+export type NewWhatsappMessage = typeof whatsappMessages.$inferInsert;
+export type WhatsAppMessage = WhatsappMessage;
+export type NewWhatsAppMessage = NewWhatsappMessage;

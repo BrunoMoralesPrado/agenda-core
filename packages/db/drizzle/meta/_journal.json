@@ -15,6 +15,13 @@
       "when": 1797471606560,
       "tag": "0001_rls_and_gist",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797471608000,
+      "tag": "0002_worker_whatsapp_groups_schedules",
+      "breakpoints": true
     }
   ]
 }
