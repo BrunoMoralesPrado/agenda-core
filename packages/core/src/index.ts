@@ -58,5 +58,4 @@ export {
   computePendingBookingExpiresAt,
   DEFAULT_PENDING_EXPIRATION_MINUTES,
   parseWhatsAppReplyAction,
-  verifyWhatsAppSignature,
 } from "./whatsapp";

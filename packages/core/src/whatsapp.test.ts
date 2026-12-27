@@ -7,8 +7,8 @@ import {
   buildWaMeFallbackUrl,
   computePendingBookingExpiresAt,
   parseWhatsAppReplyAction,
-  verifyWhatsAppSignature,
 } from "./index";
+import { verifyWhatsAppSignature } from "./whatsapp-server";
 
 describe("verifyWhatsAppSignature", () => {
   const secret = "synthetic_meta_app_secret_demo_001";
