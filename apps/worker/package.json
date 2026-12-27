@@ -7,9 +7,11 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint --config ../../eslint.config.mjs src"
+    "lint": "eslint --config ../../eslint.config.mjs src tests vitest.config.ts",
+    "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@agenda-core/api": "workspace:*",
     "@agenda-core/core": "workspace:*",
     "@agenda-core/db": "workspace:*",
     "pg-boss": "^10.1.5"
@@ -17,6 +19,7 @@
   "devDependencies": {
     "@types/node": "^22.13.9",
     "tsx": "^4.19.3",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7"
   }
 }
