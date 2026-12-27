@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   availabilityQuerySchema,
   availabilityResponseSchema,
+  availableSlotSchema,
   createBookingInputSchema,
+  scheduleBlockSchema,
   tenantCatalogResponseSchema,
+  workingScheduleSchema,
 } from "./booking";
 
 const SYNTHETIC_BOOKING_PAYLOAD = {
@@ -271,6 +274,81 @@ describe("availabilityResponseSchema", () => {
       availabilityResponseSchema.safeParse({
         ...VALID_AVAILABILITY,
         date: "2026-02-30",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("supports optional group capacity fields in availableSlotSchema while remaining backward-compatible", () => {
+    const groupSlot = availableSlotSchema.safeParse({
+      startAt: "2026-05-15T15:00:00.000Z",
+      endAt: "2026-05-15T16:00:00.000Z",
+      localStart: "09:00",
+      localEnd: "10:00",
+      remainingSpots: 6,
+      capacity: 10,
+    });
+    expect(groupSlot.success).toBe(true);
+
+    const invalidGroupSlot = availableSlotSchema.safeParse({
+      startAt: "2026-05-15T15:00:00.000Z",
+      endAt: "2026-05-15T16:00:00.000Z",
+      localStart: "09:00",
+      localEnd: "10:00",
+      remainingSpots: 0,
+      capacity: 10,
+    });
+    expect(invalidGroupSlot.success).toBe(false);
+  });
+});
+
+describe("workingScheduleSchema & scheduleBlockSchema", () => {
+  it("validates workingScheduleSchema dayOfWeek bounds and startTime < endTime", () => {
+    expect(
+      workingScheduleSchema.safeParse({
+        resourceId: null,
+        dayOfWeek: 1,
+        startTime: "09:00",
+        endTime: "13:00",
+        isActive: true,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      workingScheduleSchema.safeParse({
+        id: "11111111-1111-4111-8111-111111111111",
+        resourceId: "22222222-2222-4222-8222-222222222222",
+        dayOfWeek: 7,
+        startTime: "09:00",
+        endTime: "13:00",
+        isActive: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      workingScheduleSchema.safeParse({
+        dayOfWeek: 3,
+        startTime: "15:00",
+        endTime: "15:00",
+        isActive: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates scheduleBlockSchema ISO timestamps and endAt > startAt", () => {
+    expect(
+      scheduleBlockSchema.safeParse({
+        resourceId: null,
+        startAt: "2026-05-15T18:00:00.000Z",
+        endAt: "2026-05-15T19:00:00.000Z",
+        reason: "Mantenimiento preventivo de sala",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      scheduleBlockSchema.safeParse({
+        startAt: "2026-05-15T19:00:00.000Z",
+        endAt: "2026-05-15T18:00:00.000Z",
+        reason: null,
       }).success,
     ).toBe(false);
   });

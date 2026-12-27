@@ -3,6 +3,7 @@ import {
   DEFAULT_TIMEZONE,
   InvalidTimeSlotError,
   formatInTimeZone,
+  getDayOfWeekInTimeZone,
   isValidIsoDate,
   localDateTimeToUtc,
 } from "./index";
@@ -101,6 +102,33 @@ describe("timezone utilities", () => {
       expect(() =>
         formatInTimeZone(new Date("2026-05-15T15:00:00.000Z"), "Mars/Phobos"),
       ).toThrow(InvalidTimeSlotError);
+    });
+  });
+
+  describe("getDayOfWeekInTimeZone", () => {
+    it("returns 0 (Sunday) through 6 (Saturday) for valid ISO dates", () => {
+      expect(getDayOfWeekInTimeZone("2026-05-17", DEFAULT_TIMEZONE)).toBe(0);
+      expect(getDayOfWeekInTimeZone("2026-05-18", DEFAULT_TIMEZONE)).toBe(1);
+      expect(getDayOfWeekInTimeZone("2026-05-19", DEFAULT_TIMEZONE)).toBe(2);
+      expect(getDayOfWeekInTimeZone("2026-05-20", DEFAULT_TIMEZONE)).toBe(3);
+      expect(getDayOfWeekInTimeZone("2026-05-21", DEFAULT_TIMEZONE)).toBe(4);
+      expect(getDayOfWeekInTimeZone("2026-05-15", DEFAULT_TIMEZONE)).toBe(5);
+      expect(getDayOfWeekInTimeZone("2026-05-16", DEFAULT_TIMEZONE)).toBe(6);
+    });
+
+    it("throws InvalidTimeSlotError for invalid calendar dates or invalid timezones", () => {
+      expect(() =>
+        getDayOfWeekInTimeZone("2026-02-30", DEFAULT_TIMEZONE),
+      ).toThrow(InvalidTimeSlotError);
+      expect(() =>
+        getDayOfWeekInTimeZone("2026/05/15", DEFAULT_TIMEZONE),
+      ).toThrow(InvalidTimeSlotError);
+      expect(() =>
+        getDayOfWeekInTimeZone("2026-05-15", "Invalid/Timezone"),
+      ).toThrow(InvalidTimeSlotError);
+      expect(() => getDayOfWeekInTimeZone("2026-05-15", "")).toThrow(
+        InvalidTimeSlotError,
+      );
     });
   });
 });
