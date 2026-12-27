@@ -52,7 +52,8 @@ interface CapturedTransportCall {
 async function waitFor<T>(
   check: () => Promise<T | null | undefined | false>,
   timeoutMs = 12_000,
-  intervalMs = 100
+  intervalMs = 100,
+  describeTimeout?: () => Promise<string>
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
@@ -72,7 +73,24 @@ async function waitFor<T>(
   if (lastError) {
     throw lastError;
   }
-  throw new Error(`Condition did not resolve within ${timeoutMs}ms.`);
+
+  let details = "";
+  if (describeTimeout) {
+    try {
+      const extra = await describeTimeout();
+      if (extra) {
+        details = ` ${extra}`;
+      }
+    } catch (describeError: unknown) {
+      details = ` (describeTimeout failed: ${
+        describeError instanceof Error
+          ? describeError.message
+          : String(describeError)
+      })`;
+    }
+  }
+
+  throw new Error(`Condition did not resolve within ${timeoutMs}ms.${details}`);
 }
 
 async function runWithTenantClient<T>(
@@ -281,6 +299,7 @@ describe("Agenda worker real integration (pg-boss v10 + outbox + WhatsApp Cloud 
       databaseUrl: appDatabaseUrl,
       bossSchema: "pgboss",
       pollIntervalMs: 30_000,
+      jobPollingIntervalSeconds: 0.5,
       poolMax: 5,
       whatsappTransport,
       whatsappAccessToken: fixedAccessToken
@@ -422,25 +441,53 @@ describe("Agenda worker real integration (pg-boss v10 + outbox + WhatsApp Cloud 
     const relayResult = await worker.relayOnce();
     expect(relayResult.enqueuedCount).toBeGreaterThanOrEqual(2);
 
-    const processedEvents = await waitFor<OutboxEvent[]>(async () => {
-      const events = await withTenant(
-        appConn.db,
-        expTenant.tenantId,
-        async (tx) => {
-          const allEvents = await tx.select().from(outboxEvents);
-          return allEvents.filter(
-            (item) =>
-              item.eventType === "booking_expire_pending" &&
-              (item.bookingId === oneToOneBooking.id ||
-                item.bookingId === groupBooking.id)
-          );
-        }
-      );
-      return events.length === 2 &&
-        events.every((e) => e.status === "processed")
-        ? events
-        : false;
-    });
+    const processedEvents = await waitFor<OutboxEvent[]>(
+      async () => {
+        const events = await withTenant(
+          appConn.db,
+          expTenant.tenantId,
+          async (tx) => {
+            const allEvents = await tx.select().from(outboxEvents);
+            return allEvents.filter(
+              (item) =>
+                item.eventType === "booking_expire_pending" &&
+                (item.bookingId === oneToOneBooking.id ||
+                  item.bookingId === groupBooking.id)
+            );
+          }
+        );
+        return events.length === 2 &&
+          events.every((e) => e.status === "processed")
+          ? events
+          : false;
+      },
+      12_000,
+      100,
+      async () => {
+        const currentEvents = await withTenant(
+          appConn.db,
+          expTenant.tenantId,
+          async (tx) => {
+            const allEvents = await tx.select().from(outboxEvents);
+            return allEvents
+              .filter(
+                (item) =>
+                  item.bookingId === oneToOneBooking.id ||
+                  item.bookingId === groupBooking.id
+              )
+              .map((item) => ({
+                id: item.id,
+                bookingId: item.bookingId,
+                eventType: item.eventType,
+                status: item.status,
+                runAt: item.runAt.toISOString(),
+                processedAt: item.processedAt?.toISOString() ?? null
+              }));
+          }
+        );
+        return `Current outbox_events for [oneToOne=${oneToOneBooking.id}, group=${groupBooking.id}]: ${JSON.stringify(currentEvents)}`;
+      }
+    );
 
     expect(processedEvents).toHaveLength(2);
     expect(processedEvents.every((e) => e.processedAt !== null)).toBe(true);

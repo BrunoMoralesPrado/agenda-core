@@ -114,6 +114,7 @@ export interface CreateAgendaWorkerOptions {
   readonly databaseUrl: string;
   readonly bossSchema?: string;
   readonly pollIntervalMs?: number;
+  readonly jobPollingIntervalSeconds?: number;
   readonly poolMax?: number;
   readonly whatsappTransport?: WhatsAppTransport;
   readonly whatsappAccessToken?: string;
@@ -144,10 +145,13 @@ export function createAgendaWorker(
 
   const { db, pool } = createDbClient(options.databaseUrl, { max: poolMax });
 
-  const pollingIntervalSeconds = Math.max(
-    MIN_PGBOSS_POLLING_SECONDS,
-    Math.min(2, pollIntervalMs / 1000)
-  );
+  const pollingIntervalSeconds =
+    options.jobPollingIntervalSeconds !== undefined
+      ? Math.max(MIN_PGBOSS_POLLING_SECONDS, options.jobPollingIntervalSeconds)
+      : Math.max(
+          MIN_PGBOSS_POLLING_SECONDS,
+          Math.min(2, pollIntervalMs / 1000)
+        );
 
   const boss = new PgBoss({
     connectionString: options.databaseUrl,
@@ -242,7 +246,7 @@ export function createAgendaWorker(
       }
 
       const workOptions: PgBoss.WorkOptions = {
-        batchSize: 1,
+        batchSize: 10,
         pollingIntervalSeconds
       };
 
