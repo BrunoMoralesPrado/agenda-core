@@ -59,6 +59,9 @@ export const WHATSAPP_MESSAGE_STATUSES = [
 ] as const;
 export type WhatsappMessageStatus = (typeof WHATSAPP_MESSAGE_STATUSES)[number];
 
+export const ADMIN_USER_ROLES = ["owner", "staff"] as const;
+export type AdminUserRole = (typeof ADMIN_USER_ROLES)[number];
+
 export const tenants = pgTable(
   "tenants",
   {
@@ -428,6 +431,64 @@ export const whatsappMessages = pgTable(
   ]
 );
 
+export const tenantUsers = pgTable(
+  "tenant_users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    displayName: text("display_name").notNull(),
+    role: text("role").$type<AdminUserRole>().notNull().default("owner"),
+    passwordHash: text("password_hash").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    unique("tenant_users_tenant_id_id_unique").on(t.tenantId, t.id),
+    unique("tenant_users_tenant_id_email_unique").on(t.tenantId, t.email),
+    check("tenant_users_role_check", sql`${t.role} IN ('owner', 'staff')`),
+    check(
+      "tenant_users_email_normalized_check",
+      sql`${t.email} = lower(btrim(${t.email})) AND length(${t.email}) >= 5`
+    )
+  ]
+);
+
+export const adminSessions = pgTable(
+  "admin_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", {
+      withTimezone: true,
+      mode: "date"
+    }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    foreignKey({
+      name: "admin_sessions_tenant_user_fk",
+      columns: [t.tenantId, t.userId],
+      foreignColumns: [tenantUsers.tenantId, tenantUsers.id]
+    }).onDelete("cascade"),
+    index("admin_sessions_tenant_user_idx").on(t.tenantId, t.userId),
+    index("admin_sessions_active_token_hash_idx")
+      .on(t.tokenHash)
+      .where(sql`${t.revokedAt} IS NULL`)
+  ]
+);
+
 export type Tenant = typeof tenants.$inferSelect;
 export type NewTenant = typeof tenants.$inferInsert;
 
@@ -461,3 +522,9 @@ export type WhatsappMessage = typeof whatsappMessages.$inferSelect;
 export type NewWhatsappMessage = typeof whatsappMessages.$inferInsert;
 export type WhatsAppMessage = WhatsappMessage;
 export type NewWhatsAppMessage = NewWhatsappMessage;
+
+export type TenantUser = typeof tenantUsers.$inferSelect;
+export type NewTenantUser = typeof tenantUsers.$inferInsert;
+
+export type AdminSession = typeof adminSessions.$inferSelect;
+export type NewAdminSession = typeof adminSessions.$inferInsert;

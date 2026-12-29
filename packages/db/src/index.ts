@@ -15,6 +15,43 @@ export {
 } from "./env";
 export { runMigrations } from "./migrate";
 export {
+  createTenantResource,
+  createTenantService,
+  deleteScheduleBlock,
+  listAllWorkingSchedules,
+  listTenantBookingsForRange,
+  listUpcomingScheduleBlocks,
+  replaceWorkingSchedules,
+  updateTenantResource,
+  updateTenantService,
+  type AdminBookingListItem,
+  type CreateTenantResourceInput,
+  type CreateTenantServiceInput,
+  type DeleteScheduleBlockInput,
+  type ListAllWorkingSchedulesParams,
+  type ListTenantBookingsForRangeParams,
+  type ListUpcomingScheduleBlocksParams,
+  type ReplaceWorkingScheduleItem,
+  type ReplaceWorkingSchedulesInput,
+  type UpdateTenantResourceInput,
+  type UpdateTenantServiceInput
+} from "./repositories/admin";
+export {
+  createAdminSession,
+  createTenantUser,
+  findTenantUserByEmail,
+  getActiveTenantUserById,
+  getPublicTenantById,
+  resolveAdminSessionByTokenHash,
+  revokeAdminSession,
+  type CreateAdminSessionInput,
+  type CreateTenantUserInput,
+  type FindTenantUserByEmailParams,
+  type GetActiveTenantUserByIdParams,
+  type ResolvedAdminSession,
+  type RevokeAdminSessionInput
+} from "./repositories/auth";
+export {
   cancelBooking,
   confirmBooking,
   createBooking,
@@ -85,6 +122,8 @@ export {
   type UpsertTenantWhatsAppConfigInput
 } from "./repositories/whatsapp";
 export {
+  ADMIN_USER_ROLES,
+  adminSessions,
   bookings,
   groupSessions,
   OUTBOX_EVENT_STATUSES,
@@ -94,14 +133,18 @@ export {
   scheduleBlocks,
   services,
   tenants,
+  tenantUsers,
   tenantWhatsappConfigs,
   WHATSAPP_MESSAGE_CHANNELS,
   WHATSAPP_MESSAGE_DIRECTIONS,
   WHATSAPP_MESSAGE_STATUSES,
   whatsappMessages,
   workingSchedules,
+  type AdminSession,
+  type AdminUserRole,
   type Booking,
   type GroupSession,
+  type NewAdminSession,
   type NewBooking,
   type NewGroupSession,
   type NewOutboxEvent,
@@ -109,6 +152,7 @@ export {
   type NewScheduleBlock,
   type NewService,
   type NewTenant,
+  type NewTenantUser,
   type NewTenantWhatsAppConfig,
   type NewTenantWhatsappConfig,
   type NewWhatsAppMessage,
@@ -121,6 +165,7 @@ export {
   type ScheduleBlock,
   type Service,
   type Tenant,
+  type TenantUser,
   type TenantWhatsAppConfig,
   type TenantWhatsappConfig,
   type WhatsAppMessage,

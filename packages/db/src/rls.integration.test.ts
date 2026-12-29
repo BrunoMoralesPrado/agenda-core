@@ -3,9 +3,11 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbClient, type DbConnection } from "./client";
 import { requireDatabaseMigrationUrl, requireDatabaseUrl } from "./env";
+import { resolveAdminSessionByTokenHash } from "./repositories/auth";
 import { getPgErrorCode, getPublicTenantBySlug } from "./repositories/bookings";
 import { resolveTenantIdByWhatsAppPhoneNumberId } from "./repositories/whatsapp";
 import {
+  adminSessions,
   bookings,
   groupSessions,
   outboxEvents,
@@ -13,6 +15,7 @@ import {
   scheduleBlocks,
   services,
   tenants,
+  tenantUsers,
   tenantWhatsappConfigs,
   whatsappMessages,
   workingSchedules
@@ -33,6 +36,10 @@ interface SyntheticTenantFixture {
   readonly whatsappConfigId: string;
   readonly whatsappPhoneNumberId: string;
   readonly whatsappMessageId: string;
+  readonly tenantUserId: string;
+  readonly tenantUserEmail: string;
+  readonly adminSessionId: string;
+  readonly adminSessionTokenHash: string;
 }
 
 async function expectPgErrorCode(
@@ -83,6 +90,10 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
     const whatsappConfigBId = randomUUID();
     const whatsappMessageAId = randomUUID();
     const whatsappMessageBId = randomUUID();
+    const tenantUserAId = randomUUID();
+    const tenantUserBId = randomUUID();
+    const adminSessionAId = randomUUID();
+    const adminSessionBId = randomUUID();
 
     tenantA = {
       tenantId: tenantAId,
@@ -97,7 +108,11 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       outboxEventId: outboxEventAId,
       whatsappConfigId: whatsappConfigAId,
       whatsappPhoneNumberId: `wa-phone-a-${suffix}`,
-      whatsappMessageId: whatsappMessageAId
+      whatsappMessageId: whatsappMessageAId,
+      tenantUserId: tenantUserAId,
+      tenantUserEmail: `admin-rls-a-${suffix}@demo.example`,
+      adminSessionId: adminSessionAId,
+      adminSessionTokenHash: `rls-token-hash-a-${suffix}`
     };
 
     tenantB = {
@@ -113,7 +128,11 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       outboxEventId: outboxEventBId,
       whatsappConfigId: whatsappConfigBId,
       whatsappPhoneNumberId: `wa-phone-b-${suffix}`,
-      whatsappMessageId: whatsappMessageBId
+      whatsappMessageId: whatsappMessageBId,
+      tenantUserId: tenantUserBId,
+      tenantUserEmail: `admin-rls-b-${suffix}@demo.example`,
+      adminSessionId: adminSessionBId,
+      adminSessionTokenHash: `rls-token-hash-b-${suffix}`
     };
 
     await adminConn.db.insert(tenants).values([
@@ -357,6 +376,45 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
         status: "sent"
       }
     ]);
+
+    await adminConn.db.insert(tenantUsers).values([
+      {
+        id: tenantA.tenantUserId,
+        tenantId: tenantA.tenantId,
+        email: tenantA.tenantUserEmail,
+        displayName: "Synthetic Admin A",
+        role: "owner",
+        passwordHash: "scrypt$synthetic$hashA",
+        isActive: true
+      },
+      {
+        id: tenantB.tenantUserId,
+        tenantId: tenantB.tenantId,
+        email: tenantB.tenantUserEmail,
+        displayName: "Synthetic Admin B",
+        role: "owner",
+        passwordHash: "scrypt$synthetic$hashB",
+        isActive: true
+      }
+    ]);
+
+    const futureExpiry = new Date(Date.now() + 60 * 60 * 1000);
+    await adminConn.db.insert(adminSessions).values([
+      {
+        id: tenantA.adminSessionId,
+        tenantId: tenantA.tenantId,
+        userId: tenantA.tenantUserId,
+        tokenHash: tenantA.adminSessionTokenHash,
+        expiresAt: futureExpiry
+      },
+      {
+        id: tenantB.adminSessionId,
+        tenantId: tenantB.tenantId,
+        userId: tenantB.tenantUserId,
+        tokenHash: tenantB.adminSessionTokenHash,
+        expiresAt: futureExpiry
+      }
+    ]);
   });
 
   afterAll(async () => {
@@ -405,6 +463,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
         .select()
         .from(tenantWhatsappConfigs);
       const visibleWhatsappMessages = await tx.select().from(whatsappMessages);
+      const visibleTenantUsers = await tx.select().from(tenantUsers);
+      const visibleAdminSessions = await tx.select().from(adminSessions);
 
       expect(visibleResources).toHaveLength(1);
       expect(visibleResources[0]?.id).toBe(tenantA.resourceId);
@@ -460,6 +520,18 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       expect(visibleWhatsappMessages[0]?.id).toBe(tenantA.whatsappMessageId);
       expect(
         visibleWhatsappMessages.some((m) => m.tenantId === tenantB.tenantId)
+      ).toBe(false);
+
+      expect(visibleTenantUsers).toHaveLength(1);
+      expect(visibleTenantUsers[0]?.id).toBe(tenantA.tenantUserId);
+      expect(
+        visibleTenantUsers.some((u) => u.tenantId === tenantB.tenantId)
+      ).toBe(false);
+
+      expect(visibleAdminSessions).toHaveLength(1);
+      expect(visibleAdminSessions[0]?.id).toBe(tenantA.adminSessionId);
+      expect(
+        visibleAdminSessions.some((s) => s.tenantId === tenantB.tenantId)
       ).toBe(false);
     });
   });
@@ -536,6 +608,26 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
         .where(eq(whatsappMessages.id, tenantB.whatsappMessageId))
         .returning();
 
+      const updatedTenantUsers = await tx
+        .update(tenantUsers)
+        .set({ displayName: "Tampered Admin" })
+        .where(eq(tenantUsers.id, tenantB.tenantUserId))
+        .returning();
+      const deletedTenantUsers = await tx
+        .delete(tenantUsers)
+        .where(eq(tenantUsers.id, tenantB.tenantUserId))
+        .returning();
+
+      const updatedAdminSessions = await tx
+        .update(adminSessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(adminSessions.id, tenantB.adminSessionId))
+        .returning();
+      const deletedAdminSessions = await tx
+        .delete(adminSessions)
+        .where(eq(adminSessions.id, tenantB.adminSessionId))
+        .returning();
+
       expect(updatedBookings).toHaveLength(0);
       expect(deletedBookings).toHaveLength(0);
       expect(updatedSchedules).toHaveLength(0);
@@ -550,6 +642,10 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       expect(deletedWaConfigs).toHaveLength(0);
       expect(updatedWaMessages).toHaveLength(0);
       expect(deletedWaMessages).toHaveLength(0);
+      expect(updatedTenantUsers).toHaveLength(0);
+      expect(deletedTenantUsers).toHaveLength(0);
+      expect(updatedAdminSessions).toHaveLength(0);
+      expect(deletedAdminSessions).toHaveLength(0);
     });
 
     const [bookingB] = await adminConn.db
@@ -668,6 +764,32 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       }),
       "42501"
     );
+
+    await expectPgErrorCode(
+      withTenant(appConn.db, tenantA.tenantId, async (tx) => {
+        await tx.insert(tenantUsers).values({
+          tenantId: tenantB.tenantId,
+          email: `admin-cross-${randomUUID().slice(0, 8)}@demo.example`,
+          displayName: "Cross Tenant Admin",
+          role: "owner",
+          passwordHash: "scrypt$synthetic$cross",
+          isActive: true
+        });
+      }),
+      "42501"
+    );
+
+    await expectPgErrorCode(
+      withTenant(appConn.db, tenantA.tenantId, async (tx) => {
+        await tx.insert(adminSessions).values({
+          tenantId: tenantB.tenantId,
+          userId: tenantB.tenantUserId,
+          tokenHash: `cross-tenant-session-${randomUUID().slice(0, 8)}`,
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000)
+        });
+      }),
+      "42501"
+    );
   });
 
   it("fails closed outside withTenant: SELECT returns 0 rows across all tenant tables and INSERT fails with 42501", async () => {
@@ -688,6 +810,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
     const selectedWhatsappMessages = await appConn.db
       .select()
       .from(whatsappMessages);
+    const selectedTenantUsers = await appConn.db.select().from(tenantUsers);
+    const selectedAdminSessions = await appConn.db.select().from(adminSessions);
 
     expect(selectedResources).toHaveLength(0);
     expect(selectedServices).toHaveLength(0);
@@ -698,6 +822,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
     expect(selectedOutboxEvents).toHaveLength(0);
     expect(selectedWhatsappConfigs).toHaveLength(0);
     expect(selectedWhatsappMessages).toHaveLength(0);
+    expect(selectedTenantUsers).toHaveLength(0);
+    expect(selectedAdminSessions).toHaveLength(0);
 
     await expectPgErrorCode(
       appConn.db.insert(bookings).values({
@@ -734,6 +860,50 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
     expect(resolvedA).toBe(tenantA.tenantId);
     expect(resolvedB).toBe(tenantB.tenantId);
     expect(missing).toBeNull();
+  });
+
+  it("resolves active admin session by tokenHash as app_user and returns null for revoked, expired, or unknown tokens", async () => {
+    const resolvedA = await resolveAdminSessionByTokenHash(
+      appConn.db,
+      tenantA.adminSessionTokenHash
+    );
+    expect(resolvedA).not.toBeNull();
+    expect(resolvedA?.sessionId).toBe(tenantA.adminSessionId);
+    expect(resolvedA?.tenantId).toBe(tenantA.tenantId);
+    expect(resolvedA?.userId).toBe(tenantA.tenantUserId);
+    expect(resolvedA?.expiresAt).toBeInstanceOf(Date);
+
+    const revokedTokenHash = `rls-revoked-token-${randomUUID().slice(0, 8)}`;
+    const expiredTokenHash = `rls-expired-token-${randomUUID().slice(0, 8)}`;
+
+    await adminConn.db.insert(adminSessions).values([
+      {
+        tenantId: tenantA.tenantId,
+        userId: tenantA.tenantUserId,
+        tokenHash: revokedTokenHash,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        revokedAt: new Date(Date.now() - 60 * 1000)
+      },
+      {
+        tenantId: tenantA.tenantId,
+        userId: tenantA.tenantUserId,
+        tokenHash: expiredTokenHash,
+        expiresAt: new Date(Date.now() - 60 * 1000)
+      }
+    ]);
+
+    expect(
+      await resolveAdminSessionByTokenHash(appConn.db, revokedTokenHash)
+    ).toBeNull();
+    expect(
+      await resolveAdminSessionByTokenHash(appConn.db, expiredTokenHash)
+    ).toBeNull();
+    expect(
+      await resolveAdminSessionByTokenHash(
+        appConn.db,
+        `non-existent-token-${randomUUID().slice(0, 8)}`
+      )
+    ).toBeNull();
   });
 
   it("allows getPublicTenantBySlug for app_user while blocking INSERT/UPDATE/DELETE on tenants with 42501", async () => {
