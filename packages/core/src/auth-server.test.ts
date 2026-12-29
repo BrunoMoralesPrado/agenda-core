@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import * as coreRoot from "./index";
 import {
@@ -9,8 +10,10 @@ import {
 import {
   SCRYPT_PARAMS,
   generateSessionToken,
+  hashIpAddress,
   hashPassword,
   hashSessionToken,
+  validatePasswordStrength,
   verifyDummyPassword,
   verifyPassword,
 } from "./auth-server";
@@ -42,6 +45,9 @@ describe("admin auth roles and domain errors", () => {
     expect("verifyDummyPassword" in coreRoot).toBe(false);
     expect("generateSessionToken" in coreRoot).toBe(false);
     expect("hashSessionToken" in coreRoot).toBe(false);
+    expect("validatePasswordStrength" in coreRoot).toBe(false);
+    expect("hashIpAddress" in coreRoot).toBe(false);
+    expect("verifyMetaWebhookSignature" in coreRoot).toBe(false);
   });
 });
 
@@ -141,5 +147,49 @@ describe("verifyDummyPassword, generateSessionToken, and hashSessionToken", () =
     expect(firstDigest).toMatch(/^[0-9a-f]{64}$/);
     expect(firstDigest).toBe(secondDigest);
     expect(firstDigest).not.toBe(differentDigest);
+  });
+});
+
+describe("validatePasswordStrength and hashIpAddress", () => {
+  it("enforces 10..128 characters, at least one Unicode letter, and at least one digit", () => {
+    expect(validatePasswordStrength("Agenda2026")).toEqual({ valid: true });
+    expect(validatePasswordStrength("ContraseñaSegura9")).toEqual({
+      valid: true,
+    });
+    expect(validatePasswordStrength(`${"a".repeat(127)}1`)).toEqual({
+      valid: true,
+    });
+
+    const tooShort = validatePasswordStrength("Abcdefg12");
+    expect(tooShort.valid).toBe(false);
+    expect(tooShort.message).toBeTruthy();
+
+    const tooLong = validatePasswordStrength(`${"a".repeat(128)}1`);
+    expect(tooLong.valid).toBe(false);
+    expect(tooLong.message).toBeTruthy();
+
+    const missingDigit = validatePasswordStrength("SoloLetrasSeguras");
+    expect(missingDigit.valid).toBe(false);
+    expect(missingDigit.message).toBeTruthy();
+
+    const missingLetter = validatePasswordStrength("1234567890!");
+    expect(missingLetter.valid).toBe(false);
+    expect(missingLetter.message).toBeTruthy();
+  });
+
+  it("hashes IPv4 and IPv6 addresses deterministically using salt + ':' + trimmed lowercase IP", () => {
+    const salt = "synthetic-ip-salt-2026";
+    const expectedIpv6 = createHash("sha256")
+      .update(`${salt}:2001:db8::ff00:42:8329`, "utf8")
+      .digest("hex");
+
+    const digestA = hashIpAddress("  2001:DB8::FF00:42:8329  ", salt);
+    const digestB = hashIpAddress("2001:db8::ff00:42:8329", salt);
+    const digestOtherSalt = hashIpAddress("2001:db8::ff00:42:8329", "other-salt");
+
+    expect(digestA).toBe(expectedIpv6);
+    expect(digestA).toBe(digestB);
+    expect(digestA).toMatch(/^[0-9a-f]{64}$/);
+    expect(digestA).not.toBe(digestOtherSalt);
   });
 });

@@ -76,3 +76,44 @@ export class ForbiddenError extends DomainError {
     super(message, "FORBIDDEN", 403, options);
   }
 }
+
+export const DEFAULT_RATE_LIMIT_EXCEEDED_MESSAGE =
+  "Hiciste demasiados intentos seguidos. Espera un momento antes de volver a intentarlo.";
+
+export class RateLimitExceededError extends DomainError {
+  public readonly retryAfterSeconds: number;
+
+  public constructor(
+    retryAfterSeconds?: number,
+    message?: string,
+    options?: ErrorOptions,
+  );
+  public constructor(
+    message: string,
+    retryAfterSeconds?: number,
+    options?: ErrorOptions,
+  );
+  public constructor(
+    retryAfterOrMessage: number | string = 60,
+    messageOrRetryAfter?: string | number,
+    options?: ErrorOptions,
+  ) {
+    const rawRetryAfter =
+      typeof retryAfterOrMessage === "number"
+        ? retryAfterOrMessage
+        : typeof messageOrRetryAfter === "number"
+          ? messageOrRetryAfter
+          : 60;
+    const resolvedMessage =
+      typeof retryAfterOrMessage === "string"
+        ? retryAfterOrMessage
+        : typeof messageOrRetryAfter === "string"
+          ? messageOrRetryAfter
+          : DEFAULT_RATE_LIMIT_EXCEEDED_MESSAGE;
+
+    super(resolvedMessage, "RATE_LIMIT_EXCEEDED", 429, options);
+    this.retryAfterSeconds = Number.isFinite(rawRetryAfter)
+      ? Math.max(1, Math.ceil(rawRetryAfter))
+      : 60;
+  }
+}

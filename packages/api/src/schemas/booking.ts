@@ -1,13 +1,15 @@
 import {
   BOOKING_STATUSES,
+  COLOR_MODES,
   isValidIsoDate,
   RESOURCE_KINDS,
   SERVICE_MODES,
   TENANT_NICHES,
+  THEME_IDS,
 } from "@agenda-core/core";
 import { z } from "zod";
 
-const E164_PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
+export const E164_PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
 const DATE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_TIME_HM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CLINICAL_DATA_PATTERN =
@@ -30,6 +32,10 @@ export const localTimeHmSchema = z
   .regex(LOCAL_TIME_HM_PATTERN, "La hora local debe tener el formato HH:mm.");
 
 export const tenantNicheSchema = z.enum(TENANT_NICHES);
+
+export const themeIdSchema = z.enum(THEME_IDS);
+
+export const colorModeSchema = z.enum(COLOR_MODES);
 
 export const resourceKindSchema = z.enum(RESOURCE_KINDS);
 
@@ -146,6 +152,8 @@ export const publicTenantSchema = z.object({
   name: z.string().trim().min(1),
   timezone: z.string().trim().min(1),
   niche: tenantNicheSchema,
+  themeId: themeIdSchema.optional(),
+  colorMode: colorModeSchema.optional(),
 });
 
 export const publicResourceSchema = z.object({

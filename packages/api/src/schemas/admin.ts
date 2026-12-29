@@ -1,18 +1,59 @@
-import { ADMIN_USER_ROLES, type ServiceMode } from "@agenda-core/core";
+import {
+  ADMIN_USER_ROLES,
+  DEFAULT_TIMEZONE,
+  type ServiceMode,
+} from "@agenda-core/core";
 import { z } from "zod";
 import {
   bookingResponseObjectSchema,
   bookingStatusSchema,
   calendarDateSchema,
+  colorModeSchema,
+  E164_PHONE_PATTERN,
+  generalNoteSchema,
   isoDateTimeSchema,
   localTimeHmSchema,
   publicTenantSchema,
   resourceKindSchema,
   serviceModeSchema,
+  tenantNicheSchema,
+  themeIdSchema,
 } from "./booking";
 
 const MS_PER_UTC_DAY = 24 * 60 * 60 * 1000;
 const MAX_ADMIN_BOOKINGS_RANGE_DAYS = 31;
+const TENANT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const PASSWORD_LETTER_PATTERN = /\p{L}/u;
+const PASSWORD_DIGIT_PATTERN = /\d/;
+
+export const RESERVED_TENANT_SLUGS = [
+  "admin",
+  "api",
+  "registro",
+  "privacidad",
+  "terminos",
+  "login",
+  "logout",
+  "offline",
+  "manifest.webmanifest",
+  "sw.js",
+  "icons",
+  "_next",
+  "favicon.ico",
+] as const;
+
+const RESERVED_TENANT_SLUG_SET: ReadonlySet<string> = new Set(
+  RESERVED_TENANT_SLUGS,
+);
+
+function isValidIanaTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("es-MX", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function hasValidServiceCapacityInvariant(
   mode: ServiceMode,
@@ -297,6 +338,135 @@ export const adminSchedulesResponseSchema = z.object({
   blocks: z.array(adminScheduleBlockSchema),
 });
 
+export const adminRegisterInputSchema = z.object({
+  businessName: z
+    .string()
+    .trim()
+    .min(2, "Escribe el nombre de tu negocio (mínimo 2 caracteres).")
+    .max(120, "El nombre del negocio no puede superar 120 caracteres."),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(3, "El identificador del enlace debe tener al menos 3 caracteres.")
+    .max(60, "El identificador del enlace no puede superar 60 caracteres.")
+    .regex(
+      TENANT_SLUG_PATTERN,
+      "Usa solo letras minúsculas, números y guiones intermedios (por ejemplo, mi-consultorio).",
+    )
+    .refine((slug) => !RESERVED_TENANT_SLUG_SET.has(slug), {
+      message:
+        "Este identificador está reservado por el sistema. Elige otro para tu negocio.",
+    }),
+  niche: tenantNicheSchema,
+  timezone: z
+    .string()
+    .trim()
+    .min(1, "Selecciona una zona horaria válida.")
+    .refine(isValidIanaTimeZone, {
+      message: "Selecciona una zona horaria válida.",
+    })
+    .default(DEFAULT_TIMEZONE),
+  displayName: z
+    .string()
+    .trim()
+    .min(2, "Escribe tu nombre (mínimo 2 caracteres).")
+    .max(120, "Tu nombre no puede superar 120 caracteres."),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Ingresa un correo electrónico válido."),
+  password: z
+    .string()
+    .min(10, "La contraseña debe tener al menos 10 caracteres.")
+    .max(128, "La contraseña no puede superar 128 caracteres.")
+    .refine(
+      (value) =>
+        PASSWORD_LETTER_PATTERN.test(value) &&
+        PASSWORD_DIGIT_PATTERN.test(value),
+      {
+        message: "La contraseña debe incluir al menos una letra y un número.",
+      },
+    ),
+  acceptTerms: z.literal(true, {
+    errorMap: () => ({
+      message:
+        "Debes aceptar los términos y condiciones para crear tu cuenta.",
+    }),
+  }),
+  acceptPrivacy: z.literal(true, {
+    errorMap: () => ({
+      message: "Debes aceptar el aviso de privacidad para crear tu cuenta.",
+    }),
+  }),
+  themeId: themeIdSchema.optional(),
+  colorMode: colorModeSchema.optional(),
+});
+
+export const adminCreateBookingInputSchema = z
+  .object({
+    resourceId: z
+      .string()
+      .uuid("Selecciona un especialista o espacio válido."),
+    serviceId: z.string().uuid("Selecciona un servicio válido."),
+    startAt: isoDateTimeSchema,
+    endAt: isoDateTimeSchema,
+    customerName: z
+      .string()
+      .trim()
+      .min(2, "Escribe el nombre de la persona para registrar la cita.")
+      .max(120, "El nombre no puede superar 120 caracteres."),
+    customerPhone: z
+      .string()
+      .trim()
+      .regex(
+        E164_PHONE_PATTERN,
+        "Ingresa un teléfono válido con código de país (por ejemplo, +525500000101).",
+      ),
+    generalNote: generalNoteSchema.optional(),
+    status: z.enum(["pending", "confirmed"]).optional(),
+  })
+  .refine((input) => Date.parse(input.endAt) > Date.parse(input.startAt), {
+    message: "La hora de fin debe ser posterior a la hora de inicio.",
+    path: ["endAt"],
+  });
+
+export const adminBookingsSummaryQuerySchema = z.object({
+  year: z.coerce
+    .number({
+      invalid_type_error: "Indica un año válido entre 2020 y 2100.",
+    })
+    .int("El año debe ser un número entero.")
+    .min(2020, "El año mínimo de consulta es 2020.")
+    .max(2100, "El año máximo de consulta es 2100."),
+  resourceId: z
+    .string()
+    .uuid("Selecciona un especialista o espacio válido.")
+    .optional(),
+});
+
+export const adminBookingsSummaryDaySchema = z.object({
+  date: calendarDateSchema,
+  totalCount: z.number().int().nonnegative(),
+  confirmedCount: z.number().int().nonnegative(),
+  pendingCount: z.number().int().nonnegative(),
+  cancelledCount: z.number().int().nonnegative(),
+  hasBlock: z.boolean(),
+});
+
+export const adminBookingsSummaryResponseSchema = z.object({
+  tenantSlug: z.string().trim().min(1),
+  timezone: z.string().trim().min(1),
+  year: z.number().int().min(2020).max(2100),
+  days: z.array(adminBookingsSummaryDaySchema),
+});
+
+export const updateTenantAppearanceInputSchema = z.object({
+  themeId: themeIdSchema,
+  colorMode: colorModeSchema,
+});
+
 export type AdminLoginInput = z.infer<typeof adminLoginInputSchema>;
 export type AdminUser = z.infer<typeof adminUserSchema>;
 export type AdminSessionResponse = z.infer<typeof adminSessionResponseSchema>;
@@ -322,4 +492,20 @@ export type AdminSchedule = z.infer<typeof adminScheduleSchema>;
 export type AdminScheduleBlock = z.infer<typeof adminScheduleBlockSchema>;
 export type AdminSchedulesResponse = z.infer<
   typeof adminSchedulesResponseSchema
+>;
+export type AdminRegisterInput = z.infer<typeof adminRegisterInputSchema>;
+export type AdminCreateBookingInput = z.infer<
+  typeof adminCreateBookingInputSchema
+>;
+export type AdminBookingsSummaryQuery = z.infer<
+  typeof adminBookingsSummaryQuerySchema
+>;
+export type AdminBookingsSummaryDay = z.infer<
+  typeof adminBookingsSummaryDaySchema
+>;
+export type AdminBookingsSummaryResponse = z.infer<
+  typeof adminBookingsSummaryResponseSchema
+>;
+export type UpdateTenantAppearanceInput = z.infer<
+  typeof updateTenantAppearanceInputSchema
 >;

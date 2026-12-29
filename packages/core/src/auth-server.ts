@@ -207,3 +207,53 @@ export function generateSessionToken(): string {
 export function hashSessionToken(rawToken: string): string {
   return createHash("sha256").update(rawToken, "utf8").digest("hex");
 }
+
+const STRONG_PASSWORD_MIN_LENGTH = 10;
+const PASSWORD_LETTER_PATTERN = /\p{L}/u;
+const PASSWORD_DIGIT_PATTERN = /\d/;
+
+/**
+ * Validates user-supplied password complexity for self-service registration and resets.
+ * Enforces 10..128 characters, at least one Unicode letter, and at least one ASCII digit.
+ */
+export function validatePasswordStrength(password: string): {
+  valid: boolean;
+  message?: string;
+} {
+  if (typeof password !== "string" || password.length < STRONG_PASSWORD_MIN_LENGTH) {
+    return {
+      valid: false,
+      message: "La contraseña debe tener al menos 10 caracteres.",
+    };
+  }
+
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return {
+      valid: false,
+      message: "La contraseña no puede superar 128 caracteres.",
+    };
+  }
+
+  if (
+    !PASSWORD_LETTER_PATTERN.test(password) ||
+    !PASSWORD_DIGIT_PATTERN.test(password)
+  ) {
+    return {
+      valid: false,
+      message: "La contraseña debe incluir al menos una letra y un número.",
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Hashes a client IP address with an application salt using SHA-256 (`salt + ":" + ip.trim().toLowerCase()`)
+ * for rate limiting and legal consent evidence without persisting raw IP addresses.
+ */
+export function hashIpAddress(ip: string, salt: string): string {
+  const normalizedIp = ip.trim().toLowerCase();
+  return createHash("sha256")
+    .update(`${salt}:${normalizedIp}`, "utf8")
+    .digest("hex");
+}

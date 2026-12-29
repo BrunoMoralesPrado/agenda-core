@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   adminBookingsQuerySchema,
   adminBookingsResponseSchema,
+  adminBookingsSummaryQuerySchema,
+  adminBookingsSummaryResponseSchema,
+  adminCreateBookingInputSchema,
   adminLoginInputSchema,
+  adminRegisterInputSchema,
   adminResourceSchema,
   adminSchedulesResponseSchema,
   adminServiceSchema,
@@ -11,10 +15,13 @@ import {
   createResourceInputSchema,
   createScheduleBlockInputSchema,
   createServiceInputSchema,
+  publicTenantSchema,
   replaceWorkingSchedulesInputSchema,
+  RESERVED_TENANT_SLUGS,
   toApiError,
   updateResourceInputSchema,
   updateServiceInputSchema,
+  updateTenantAppearanceInputSchema,
 } from "./index";
 
 describe("adminLoginInputSchema & adminSessionResponseSchema", () => {
@@ -374,6 +381,262 @@ describe("working schedules and schedule blocks admin schemas", () => {
             reason: "Mantenimiento preventivo de sala",
           },
         ],
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe("phase 5 registration, manual booking, annual summary, and appearance schemas", () => {
+  it("validates adminRegisterInputSchema, applies default timezone, and blocks reserved slugs", () => {
+    const valid = adminRegisterInputSchema.safeParse({
+      businessName: "  Estudio Calma Demo  ",
+      slug: "  Estudio-Calma-Demo  ",
+      niche: "fitness",
+      displayName: "  Laura Demo  ",
+      email: "  LAURA@Calma-Demo.Example ",
+      password: "ClaveSegura2026",
+      acceptTerms: true,
+      acceptPrivacy: true,
+      themeId: "arcilla-cacao",
+      colorMode: "system",
+    });
+
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data.businessName).toBe("Estudio Calma Demo");
+      expect(valid.data.slug).toBe("estudio-calma-demo");
+      expect(valid.data.timezone).toBe("America/Mexico_City");
+      expect(valid.data.displayName).toBe("Laura Demo");
+      expect(valid.data.email).toBe("laura@calma-demo.example");
+      expect(valid.data.themeId).toBe("arcilla-cacao");
+      expect(valid.data.colorMode).toBe("system");
+    }
+
+    for (const reservedSlug of RESERVED_TENANT_SLUGS) {
+      expect(
+        adminRegisterInputSchema.safeParse({
+          businessName: "Negocio Demo",
+          slug: reservedSlug,
+          niche: "clinic",
+          displayName: "Persona Demo",
+          email: "demo@negocio-demo.example",
+          password: "ClaveSegura2026",
+          acceptTerms: true,
+          acceptPrivacy: true,
+        }).success,
+      ).toBe(false);
+
+      expect(
+        adminRegisterInputSchema.safeParse({
+          businessName: "Negocio Demo",
+          slug: `  ${reservedSlug.toUpperCase()}  `,
+          niche: "clinic",
+          displayName: "Persona Demo",
+          email: "demo@negocio-demo.example",
+          password: "ClaveSegura2026",
+          acceptTerms: true,
+          acceptPrivacy: true,
+        }).success,
+      ).toBe(false);
+    }
+
+    // Invalid slug characters / length, weak password, unaccepted legal consents, invalid timezone
+    expect(
+      adminRegisterInputSchema.safeParse({
+        businessName: "Negocio Demo",
+        slug: "ab",
+        niche: "clinic",
+        displayName: "Persona Demo",
+        email: "demo@negocio-demo.example",
+        password: "ClaveSegura2026",
+        acceptTerms: true,
+        acceptPrivacy: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adminRegisterInputSchema.safeParse({
+        businessName: "Negocio Demo",
+        slug: "negocio--invalido",
+        niche: "clinic",
+        displayName: "Persona Demo",
+        email: "demo@negocio-demo.example",
+        password: "ClaveSegura2026",
+        acceptTerms: true,
+        acceptPrivacy: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adminRegisterInputSchema.safeParse({
+        businessName: "Negocio Demo",
+        slug: "negocio-valido",
+        niche: "clinic",
+        displayName: "Persona Demo",
+        email: "demo@negocio-demo.example",
+        password: "sololetraslargas",
+        acceptTerms: true,
+        acceptPrivacy: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adminRegisterInputSchema.safeParse({
+        businessName: "Negocio Demo",
+        slug: "negocio-valido",
+        niche: "clinic",
+        displayName: "Persona Demo",
+        email: "demo@negocio-demo.example",
+        password: "ClaveSegura2026",
+        acceptTerms: false,
+        acceptPrivacy: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adminRegisterInputSchema.safeParse({
+        businessName: "Negocio Demo",
+        slug: "negocio-valido",
+        niche: "clinic",
+        timezone: "Invalid/Timezone",
+        displayName: "Persona Demo",
+        email: "demo@negocio-demo.example",
+        password: "ClaveSegura2026",
+        acceptTerms: true,
+        acceptPrivacy: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates adminCreateBookingInputSchema including status, E.164 phone, generalNote guard, and endAt > startAt", () => {
+    const valid = adminCreateBookingInputSchema.safeParse({
+      resourceId: "33333333-3333-4333-8333-333333333333",
+      serviceId: "55555555-5555-4555-8555-555555555555",
+      startAt: "2026-06-10T15:00:00.000Z",
+      endAt: "2026-06-10T16:00:00.000Z",
+      customerName: "  Paciente Demo  ",
+      customerPhone: "+525500000202",
+      generalNote: "Primera visita presencial",
+      status: "confirmed",
+    });
+
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data.customerName).toBe("Paciente Demo");
+      expect(valid.data.status).toBe("confirmed");
+    }
+
+    // Rejects endAt <= startAt, cancelled status, clinical terms in generalNote
+    expect(
+      adminCreateBookingInputSchema.safeParse({
+        resourceId: "33333333-3333-4333-8333-333333333333",
+        serviceId: "55555555-5555-4555-8555-555555555555",
+        startAt: "2026-06-10T16:00:00.000Z",
+        endAt: "2026-06-10T15:00:00.000Z",
+        customerName: "Paciente Demo",
+        customerPhone: "+525500000202",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adminCreateBookingInputSchema.safeParse({
+        resourceId: "33333333-3333-4333-8333-333333333333",
+        serviceId: "55555555-5555-4555-8555-555555555555",
+        startAt: "2026-06-10T15:00:00.000Z",
+        endAt: "2026-06-10T16:00:00.000Z",
+        customerName: "Paciente Demo",
+        customerPhone: "+525500000202",
+        status: "cancelled",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      adminCreateBookingInputSchema.safeParse({
+        resourceId: "33333333-3333-4333-8333-333333333333",
+        serviceId: "55555555-5555-4555-8555-555555555555",
+        startAt: "2026-06-10T15:00:00.000Z",
+        endAt: "2026-06-10T16:00:00.000Z",
+        customerName: "Paciente Demo",
+        customerPhone: "+525500000202",
+        generalNote: "Trae diagnóstico previo",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates adminBookingsSummaryQuerySchema and adminBookingsSummaryResponseSchema", () => {
+    const query = adminBookingsSummaryQuerySchema.safeParse({
+      year: "2026",
+      resourceId: "33333333-3333-4333-8333-333333333333",
+    });
+    expect(query.success).toBe(true);
+    if (query.success) {
+      expect(query.data.year).toBe(2026);
+    }
+
+    expect(
+      adminBookingsSummaryQuerySchema.safeParse({ year: "2019" }).success,
+    ).toBe(false);
+    expect(
+      adminBookingsSummaryQuerySchema.safeParse({ year: 2101 }).success,
+    ).toBe(false);
+    expect(
+      adminBookingsSummaryQuerySchema.safeParse({ year: "" }).success,
+    ).toBe(false);
+
+    const summaryResponse = adminBookingsSummaryResponseSchema.safeParse({
+      tenantSlug: "estudio-pulso-fitness",
+      timezone: "America/Mexico_City",
+      year: 2026,
+      days: [
+        {
+          date: "2026-06-10",
+          totalCount: 4,
+          confirmedCount: 2,
+          pendingCount: 1,
+          cancelledCount: 1,
+          hasBlock: true,
+        },
+      ],
+    });
+    expect(summaryResponse.success).toBe(true);
+  });
+
+  it("validates updateTenantAppearanceInputSchema and backwards-compatible publicTenantSchema", () => {
+    expect(
+      updateTenantAppearanceInputSchema.safeParse({
+        themeId: "marfil-marino",
+        colorMode: "dark",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      updateTenantAppearanceInputSchema.safeParse({
+        themeId: "violeta-neon",
+        colorMode: "dark",
+      }).success,
+    ).toBe(false);
+
+    // Backwards compatibility when themeId / colorMode are omitted
+    expect(
+      publicTenantSchema.safeParse({
+        id: "22222222-2222-4222-8222-222222222222",
+        slug: "estudio-pulso-fitness",
+        name: "Estudio Pulso Fitness",
+        timezone: "America/Mexico_City",
+        niche: "fitness",
+      }).success,
+    ).toBe(true);
+
+    // Accepts themeId and colorMode when present
+    expect(
+      publicTenantSchema.safeParse({
+        id: "22222222-2222-4222-8222-222222222222",
+        slug: "estudio-pulso-fitness",
+        name: "Estudio Pulso Fitness",
+        timezone: "America/Mexico_City",
+        niche: "fitness",
+        themeId: "lino-salvia",
+        colorMode: "light",
       }).success,
     ).toBe(true);
   });

@@ -1,6 +1,7 @@
 import {
   BookingConflictError,
   InvalidTimeSlotError,
+  RateLimitExceededError,
   ResourceNotFoundError,
   TenantContextMissingError,
 } from "@agenda-core/core";
@@ -34,6 +35,18 @@ describe("toApiError", () => {
     expect(result.status).toBe(404);
     expect(result.body.code).toBe("NOT_FOUND");
     expect(result.body.message).toBe("Recurso no encontrado.");
+    expect(result.retryAfterSeconds).toBeUndefined();
+  });
+
+  it("maps RateLimitExceededError to 429 with retryAfterSeconds", () => {
+    const result = toApiError(new RateLimitExceededError(90));
+    expect(result.status).toBe(429);
+    expect(result.retryAfterSeconds).toBe(90);
+    expect(result.body).toEqual({
+      code: "RATE_LIMIT_EXCEEDED",
+      message:
+        "Hiciste demasiados intentos seguidos. Espera un momento antes de volver a intentarlo.",
+    });
   });
 
   it("maps ZodError to 400 with structured details", () => {
