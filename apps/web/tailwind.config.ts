@@ -5,12 +5,17 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["var(--font-sans)", "system-ui", "sans-serif"]
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        serif: ["var(--font-serif)", "Georgia", "serif"]
       },
       colors: {
         canvas: "var(--bg-canvas)",
         surface: "var(--bg-surface)",
         subtle: "var(--bg-subtle)",
+        spine: "var(--bg-spine)",
+        "spine-ink": "var(--text-spine)",
+        "spine-muted": "var(--text-spine-muted)",
+        marker: "var(--marker)",
         "border-subtle": "var(--border-subtle)",
         "border-strong": "var(--border-strong)",
         primary: "var(--text-primary)",
