@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./auth-server": "./src/auth-server.ts",
     "./whatsapp-server": "./src/whatsapp-server.ts"
   },
   "scripts": {

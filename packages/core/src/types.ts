@@ -20,6 +20,9 @@ export type TenantNiche = (typeof TENANT_NICHES)[number];
 export const RESOURCE_KINDS = ["specialist", "room"] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
+export const ADMIN_USER_ROLES = ["owner", "staff"] as const;
+export type AdminUserRole = (typeof ADMIN_USER_ROLES)[number];
+
 export const OUTBOX_EVENT_TYPES = [
   "booking_reminder_24h",
   "booking_reminder_2h",

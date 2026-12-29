@@ -58,3 +58,21 @@ export class ResourceNotFoundError extends DomainError {
     super(message, "NOT_FOUND", 404, options);
   }
 }
+
+export class UnauthorizedError extends DomainError {
+  public constructor(
+    message: string = "Tu sesión no es válida o expiró. Inicia sesión de nuevo.",
+    options?: ErrorOptions,
+  ) {
+    super(message, "UNAUTHORIZED", 401, options);
+  }
+}
+
+export class ForbiddenError extends DomainError {
+  public constructor(
+    message: string = "No tienes permisos para acceder a este negocio.",
+    options?: ErrorOptions,
+  ) {
+    super(message, "FORBIDDEN", 403, options);
+  }
+}
