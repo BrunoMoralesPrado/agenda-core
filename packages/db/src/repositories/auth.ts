@@ -306,7 +306,9 @@ export async function getPublicTenantById(
       slug: tenants.slug,
       name: tenants.name,
       timezone: tenants.timezone,
-      niche: tenants.niche
+      niche: tenants.niche,
+      themeId: tenants.themeId,
+      colorMode: tenants.colorMode
     })
     .from(tenants)
     .where(eq(tenants.id, normalizedId))

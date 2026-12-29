@@ -48,14 +48,18 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
         slug: "estudio-pulso-fitness",
         name: "Estudio Pulso Fitness",
         timezone: "America/Mexico_City",
-        niche: "fitness"
+        niche: "fitness",
+        themeId: "lino-salvia",
+        colorMode: "light"
       })
       .onConflictDoUpdate({
         target: tenants.slug,
         set: {
           name: "Estudio Pulso Fitness",
           timezone: "America/Mexico_City",
-          niche: "fitness"
+          niche: "fitness",
+          themeId: "lino-salvia",
+          colorMode: "light"
         }
       })
       .returning({ id: tenants.id });
@@ -67,14 +71,18 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
         slug: "consultorio-norte-demo",
         name: "Consultorio Norte Demo",
         timezone: "America/Mexico_City",
-        niche: "clinic"
+        niche: "clinic",
+        themeId: "niebla-pizarra",
+        colorMode: "light"
       })
       .onConflictDoUpdate({
         target: tenants.slug,
         set: {
           name: "Consultorio Norte Demo",
           timezone: "America/Mexico_City",
-          niche: "clinic"
+          niche: "clinic",
+          themeId: "niebla-pizarra",
+          colorMode: "light"
         }
       })
       .returning({ id: tenants.id });

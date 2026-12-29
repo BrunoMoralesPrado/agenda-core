@@ -1,13 +1,15 @@
 import {
   DomainError,
+  formatInTimeZone,
   InvalidTimeSlotError,
+  localDateTimeToUtc,
   ResourceNotFoundError,
   TenantContextMissingError,
   type BookingStatus,
   type ResourceKind,
   type ServiceMode
 } from "@agenda-core/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { DbExecutor, DbTransaction } from "../client";
 import {
   bookings,
@@ -101,6 +103,39 @@ export interface ListUpcomingScheduleBlocksParams {
 export interface DeleteScheduleBlockInput {
   readonly tenantId: string;
   readonly blockId: string;
+}
+
+export interface ListTenantBookingsSummaryByYearParams {
+  readonly tenantId: string;
+  readonly year: number;
+  readonly timeZone: string;
+  readonly resourceId?: string;
+}
+
+export interface TenantBookingSummaryDay {
+  readonly date: string;
+  readonly totalCount: number;
+  readonly confirmedCount: number;
+  readonly pendingCount: number;
+  readonly cancelledCount: number;
+  readonly hasBlock: boolean;
+}
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+function parseIsoDateToUtcMidnightMs(dateIso: string): number {
+  const [yearStr, monthStr, dayStr] = dateIso.split("-");
+  const date = new Date(Date.UTC(2000, 0, 1, 0, 0, 0, 0));
+  date.setUTCFullYear(Number(yearStr), Number(monthStr) - 1, Number(dayStr));
+  return date.getTime();
+}
+
+function formatUtcMidnightMsToIsoDate(utcMs: number): string {
+  const date = new Date(utcMs);
+  const year = String(date.getUTCFullYear()).padStart(4, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function normalizeString(value: unknown): string {
@@ -634,6 +669,186 @@ export async function deleteScheduleBlock(
         .returning({ id: scheduleBlocks.id });
 
       return deleted.length > 0;
+    }
+  );
+}
+
+export async function listTenantBookingsSummaryByYear(
+  executor: DbExecutor,
+  params: ListTenantBookingsSummaryByYearParams
+): Promise<TenantBookingSummaryDay[]> {
+  if (
+    !Number.isInteger(params.year) ||
+    params.year < 1970 ||
+    params.year > 2100
+  ) {
+    throw new InvalidTimeSlotError(
+      "El año solicitado para el resumen anual de reservas no es válido."
+    );
+  }
+
+  const yearPrefix = String(params.year).padStart(4, "0");
+  const nextYearPrefix = String(params.year + 1).padStart(4, "0");
+  const rangeStart = localDateTimeToUtc(
+    `${yearPrefix}-01-01`,
+    "00:00",
+    params.timeZone
+  );
+  const rangeEnd = localDateTimeToUtc(
+    `${nextYearPrefix}-01-01`,
+    "00:00",
+    params.timeZone
+  );
+
+  return runInTenantScope(
+    executor,
+    params.tenantId,
+    async (tx, normalizedTenantId) => {
+      const normalizedResourceId =
+        params.resourceId !== undefined
+          ? normalizeString(params.resourceId)
+          : undefined;
+
+      if (
+        normalizedResourceId !== undefined &&
+        (normalizedResourceId.length === 0 ||
+          !isValidUuid(normalizedResourceId))
+      ) {
+        return [];
+      }
+
+      const bookingRows = await tx
+        .select({
+          timeSlot: bookings.timeSlot,
+          status: bookings.status
+        })
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.tenantId, normalizedTenantId),
+            sql`lower(${bookings.timeSlot}) >= ${rangeStart.toISOString()}::timestamptz AND lower(${bookings.timeSlot}) < ${rangeEnd.toISOString()}::timestamptz`,
+            ...(normalizedResourceId !== undefined
+              ? [eq(bookings.resourceId, normalizedResourceId)]
+              : [])
+          )
+        );
+
+      const blockRows = await tx
+        .select({
+          blockSlot: scheduleBlocks.blockSlot
+        })
+        .from(scheduleBlocks)
+        .where(
+          and(
+            eq(scheduleBlocks.tenantId, normalizedTenantId),
+            sql`${scheduleBlocks.blockSlot} && tstzrange(${rangeStart.toISOString()}::timestamptz, ${rangeEnd.toISOString()}::timestamptz, '[)')`,
+            ...(normalizedResourceId !== undefined
+              ? [
+                  or(
+                    isNull(scheduleBlocks.resourceId),
+                    eq(scheduleBlocks.resourceId, normalizedResourceId)
+                  )
+                ]
+              : [])
+          )
+        );
+
+      interface MutableDaySummary {
+        totalCount: number;
+        confirmedCount: number;
+        pendingCount: number;
+        cancelledCount: number;
+        hasBlock: boolean;
+      }
+
+      const summaryMap = new Map<string, MutableDaySummary>();
+
+      const getOrCreateDay = (dateIso: string): MutableDaySummary => {
+        let entry = summaryMap.get(dateIso);
+        if (!entry) {
+          entry = {
+            totalCount: 0,
+            confirmedCount: 0,
+            pendingCount: 0,
+            cancelledCount: 0,
+            hasBlock: false
+          };
+          summaryMap.set(dateIso, entry);
+        }
+        return entry;
+      };
+
+      for (const row of bookingRows) {
+        const localDate = formatInTimeZone(
+          row.timeSlot.start,
+          params.timeZone
+        ).date;
+        if (!localDate.startsWith(`${yearPrefix}-`)) {
+          continue;
+        }
+
+        const day = getOrCreateDay(localDate);
+        day.totalCount += 1;
+        if (row.status === "confirmed") {
+          day.confirmedCount += 1;
+        } else if (row.status === "pending") {
+          day.pendingCount += 1;
+        } else if (row.status === "cancelled") {
+          day.cancelledCount += 1;
+        }
+      }
+
+      const rangeStartMs = rangeStart.getTime();
+      const rangeEndMs = rangeEnd.getTime();
+
+      for (const row of blockRows) {
+        const clampedStartMs = Math.max(
+          row.blockSlot.start.getTime(),
+          rangeStartMs
+        );
+        const clampedEndMs = Math.min(row.blockSlot.end.getTime(), rangeEndMs);
+        if (clampedStartMs >= clampedEndMs) {
+          continue;
+        }
+
+        const startLocalDate = formatInTimeZone(
+          new Date(clampedStartMs),
+          params.timeZone
+        ).date;
+        const inclusiveEndLocalDate = formatInTimeZone(
+          new Date(clampedEndMs - 1),
+          params.timeZone
+        ).date;
+
+        const startUtcMidnightMs = parseIsoDateToUtcMidnightMs(startLocalDate);
+        const endUtcMidnightMs = parseIsoDateToUtcMidnightMs(
+          inclusiveEndLocalDate
+        );
+
+        for (
+          let currentUtcMs = startUtcMidnightMs;
+          currentUtcMs <= endUtcMidnightMs;
+          currentUtcMs += ONE_DAY_MS
+        ) {
+          const dateIso = formatUtcMidnightMsToIsoDate(currentUtcMs);
+          if (!dateIso.startsWith(`${yearPrefix}-`)) {
+            continue;
+          }
+          const day = getOrCreateDay(dateIso);
+          day.hasBlock = true;
+        }
+      }
+
+      return Array.from(summaryMap.entries())
+        .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+        .map(([date, summary]) => ({
+          date,
+          totalCount: summary.totalCount,
+          confirmedCount: summary.confirmedCount,
+          pendingCount: summary.pendingCount,
+          cancelledCount: summary.cancelledCount,
+          hasBlock: summary.hasBlock
+        }));
     }
   );
 }
