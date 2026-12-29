@@ -26,18 +26,44 @@ import {
   jsonNoStore,
   parseJsonBody
 } from "../../../../../lib/http";
+import {
+  enforceRateLimit,
+  resolveRateLimitMax
+} from "../../../../../lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const INVALID_CREDENTIALS_MESSAGE =
   "Correo, negocio o contraseña incorrectos.";
+const LOGIN_RATE_LIMIT_WINDOW_SECONDS = 900;
+
+function extractCandidateEmail(rawBody: unknown): string | undefined {
+  if (
+    typeof rawBody === "object" &&
+    rawBody !== null &&
+    "email" in rawBody &&
+    typeof rawBody.email === "string"
+  ) {
+    const normalized = rawBody.email.trim().toLowerCase();
+    return normalized.length > 0 ? normalized : undefined;
+  }
+  return undefined;
+}
 
 export async function POST(request: Request) {
   try {
     assertSameOriginIfPresent(request);
 
     const rawBody = await parseJsonBody(request);
+    await enforceRateLimit({
+      request,
+      scope: "admin-login",
+      identifier: extractCandidateEmail(rawBody),
+      maxHits: resolveRateLimitMax("RATE_LIMIT_LOGIN_MAX", 10),
+      windowSeconds: LOGIN_RATE_LIMIT_WINDOW_SECONDS
+    });
+
     const input = adminLoginInputSchema.parse(rawBody);
 
     const db = getWebDb();
@@ -97,7 +123,9 @@ export async function POST(request: Request) {
         slug: tenant.slug,
         name: tenant.name,
         timezone: tenant.timezone,
-        niche: tenant.niche
+        niche: tenant.niche,
+        themeId: tenant.themeId,
+        colorMode: tenant.colorMode
       }
     });
 
