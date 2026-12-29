@@ -5,7 +5,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbClient, type DbConnection } from "./client";
 import { requireDatabaseMigrationUrl, requireDatabaseUrl } from "./env";
 import { cancelBooking, createBooking } from "./repositories/bookings";
-import { bookings, resources, services, tenants } from "./schema";
+import {
+  bookings,
+  groupSessions,
+  resources,
+  services,
+  tenants
+} from "./schema";
 
 describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
   let appConn: DbConnection;
@@ -14,6 +20,8 @@ describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
   let tenantId: string;
   let resourceId: string;
   let serviceId: string;
+  let groupResourceId: string;
+  let groupServiceId: string;
 
   const slot10to11 = {
     start: new Date("2027-06-15T10:00:00.000Z"),
@@ -23,6 +31,11 @@ describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
   const slot11to12 = {
     start: new Date("2027-06-15T11:00:00.000Z"),
     end: new Date("2027-06-15T12:00:00.000Z")
+  };
+
+  const groupSlot10to11 = {
+    start: new Date("2027-06-16T10:00:00.000Z"),
+    end: new Date("2027-06-16T11:00:00.000Z")
   };
 
   beforeAll(async () => {
@@ -36,6 +49,8 @@ describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
     tenantId = randomUUID();
     resourceId = randomUUID();
     serviceId = randomUUID();
+    groupResourceId = randomUUID();
+    groupServiceId = randomUUID();
 
     await adminConn.db.insert(tenants).values({
       id: tenantId,
@@ -45,22 +60,41 @@ describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
       niche: "fitness"
     });
 
-    await adminConn.db.insert(resources).values({
-      id: resourceId,
-      tenantId,
-      name: "Synthetic Specialist 1",
-      kind: "specialist"
-    });
+    await adminConn.db.insert(resources).values([
+      {
+        id: resourceId,
+        tenantId,
+        name: "Synthetic Specialist 1",
+        kind: "specialist"
+      },
+      {
+        id: groupResourceId,
+        tenantId,
+        name: "Synthetic Group Room 1",
+        kind: "room"
+      }
+    ]);
 
-    await adminConn.db.insert(services).values({
-      id: serviceId,
-      tenantId,
-      name: "Synthetic 1:1 Session",
-      durationMinutes: 60,
-      priceCents: 50000,
-      mode: "one_to_one",
-      capacity: 1
-    });
+    await adminConn.db.insert(services).values([
+      {
+        id: serviceId,
+        tenantId,
+        name: "Synthetic 1:1 Session",
+        durationMinutes: 60,
+        priceCents: 50000,
+        mode: "one_to_one",
+        capacity: 1
+      },
+      {
+        id: groupServiceId,
+        tenantId,
+        name: "Synthetic Group Class",
+        durationMinutes: 60,
+        priceCents: 25000,
+        mode: "group",
+        capacity: 12
+      }
+    ]);
   });
 
   afterAll(async () => {
@@ -68,6 +102,9 @@ describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
       await adminConn.db
         .delete(bookings)
         .where(eq(bookings.tenantId, tenantId));
+      await adminConn.db
+        .delete(groupSessions)
+        .where(eq(groupSessions.tenantId, tenantId));
       await adminConn.db.delete(tenants).where(eq(tenants.id, tenantId));
     }
 
@@ -156,5 +193,114 @@ describe("PostgreSQL booking concurrency & GiST exclusion constraint", () => {
     expect(rebooked.id).toBeDefined();
     expect(rebooked.id).not.toBe(winner.id);
     expect(rebooked.status).toBe("pending");
+  });
+
+  it("allows exactly 12 of 50 simultaneous group bookings (capacity=12), supports idempotent cancel/rebook, and blocks overlapping 1:1", async () => {
+    const attempts = Array.from({ length: 50 }, (_, index) =>
+      createBooking(appConn.db, {
+        tenantId,
+        resourceId: groupResourceId,
+        serviceId: groupServiceId,
+        mode: "group",
+        timeSlot: groupSlot10to11,
+        customerName: `Synthetic Group Client ${index + 1}`,
+        customerPhone: `+52550000${String(2000 + index + 1).padStart(4, "0")}`
+      })
+    );
+
+    const results = await Promise.allSettled(attempts);
+
+    const fulfilled = results.filter(
+      (
+        result
+      ): result is PromiseFulfilledResult<
+        Awaited<ReturnType<typeof createBooking>>
+      > => result.status === "fulfilled"
+    );
+    const rejected = results.filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected"
+    );
+
+    expect(fulfilled).toHaveLength(12);
+    expect(rejected).toHaveLength(38);
+
+    for (const failure of rejected) {
+      expect(failure.reason).toBeInstanceOf(BookingConflictError);
+      expect((failure.reason as BookingConflictError).httpStatus).toBe(409);
+    }
+
+    const groupSessionId = fulfilled[0]!.value.groupSessionId;
+    expect(groupSessionId).not.toBeNull();
+
+    const [sessionFull] = await adminConn.db
+      .select()
+      .from(groupSessions)
+      .where(eq(groupSessions.id, groupSessionId!));
+
+    expect(sessionFull?.bookedCount).toBe(12);
+
+    // Cancel 1 booking -> frees 1 spot (booked_count === 11)
+    const firstWinner = fulfilled[0]!.value;
+    const cancelledFirst = await cancelBooking(appConn.db, {
+      tenantId,
+      bookingId: firstWinner.id
+    });
+    expect(cancelledFirst?.status).toBe("cancelled");
+
+    const [sessionAfterCancel] = await adminConn.db
+      .select()
+      .from(groupSessions)
+      .where(eq(groupSessions.id, groupSessionId!));
+    expect(sessionAfterCancel?.bookedCount).toBe(11);
+
+    // Re-book 1 -> fills again (booked_count === 12)
+    const rebookedGroup = await createBooking(appConn.db, {
+      tenantId,
+      resourceId: groupResourceId,
+      serviceId: groupServiceId,
+      mode: "group",
+      timeSlot: groupSlot10to11,
+      customerName: "Synthetic Group Rebooked Client",
+      customerPhone: "+525500009101"
+    });
+    expect(rebookedGroup.groupSessionId).toBe(groupSessionId);
+
+    const [sessionAfterRebook] = await adminConn.db
+      .select()
+      .from(groupSessions)
+      .where(eq(groupSessions.id, groupSessionId!));
+    expect(sessionAfterRebook?.bookedCount).toBe(12);
+
+    // Cancelling the same already-cancelled booking a second time is idempotent (stays 12, does not drop to 11)
+    const cancelledSecondTime = await cancelBooking(appConn.db, {
+      tenantId,
+      bookingId: firstWinner.id
+    });
+    expect(cancelledSecondTime?.status).toBe("cancelled");
+
+    const [sessionAfterIdempotentCancel] = await adminConn.db
+      .select()
+      .from(groupSessions)
+      .where(eq(groupSessions.id, groupSessionId!));
+    expect(sessionAfterIdempotentCancel?.bookedCount).toBe(12);
+
+    // Mutual exclusion: 1:1 booking on the same resource/slot must throw BookingConflictError (409)
+    let crossModeError: unknown;
+    try {
+      await createBooking(appConn.db, {
+        tenantId,
+        resourceId: groupResourceId,
+        serviceId,
+        mode: "one_to_one",
+        timeSlot: groupSlot10to11,
+        customerName: "Synthetic Cross Mode Client",
+        customerPhone: "+525500009102"
+      });
+    } catch (error: unknown) {
+      crossModeError = error;
+    }
+
+    expect(crossModeError).toBeInstanceOf(BookingConflictError);
+    expect((crossModeError as BookingConflictError).httpStatus).toBe(409);
   });
 });

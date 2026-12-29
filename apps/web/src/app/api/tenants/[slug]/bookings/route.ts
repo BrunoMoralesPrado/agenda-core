@@ -3,17 +3,21 @@ import {
   createBookingInputSchema
 } from "@agenda-core/api";
 import {
-  DomainError,
+  formatInTimeZone,
   InvalidTimeSlotError,
+  isTimeSlotWithinWorkingWindows,
   ResourceNotFoundError
 } from "@agenda-core/core";
 import {
   createBooking,
   getPublicTenantBySlug,
   getTenantServiceAndResource,
+  listGroupOccupanciesForRange,
+  listScheduleBlocksForRange,
   withTenant
 } from "@agenda-core/db";
 import { publishAvailabilityEvent } from "../../../../../lib/availability-events";
+import { resolveEffectiveWorkingWindows } from "../../../../../lib/availability-service";
 import { getWebDb } from "../../../../../lib/db";
 import {
   apiErrorResponse,
@@ -53,39 +57,96 @@ export async function POST(request: Request, context: TenantRouteContext) {
       );
     }
 
-    const booking = await withTenant(db, tenant.id, async (tx) => {
-      const { service, resource } = await getTenantServiceAndResource(tx, {
-        tenantId: tenant.id,
-        serviceId: input.serviceId,
-        resourceId: input.resourceId
-      });
+    const { booking, shouldPublishSlotOccupied } = await withTenant(
+      db,
+      tenant.id,
+      async (tx) => {
+        const { service, resource } = await getTenantServiceAndResource(tx, {
+          tenantId: tenant.id,
+          serviceId: input.serviceId,
+          resourceId: input.resourceId
+        });
 
-      if (service.mode === "group") {
-        throw new DomainError(
-          "Las reservas grupales estarán disponibles próximamente.",
-          "UNSUPPORTED_SERVICE_MODE",
-          400
-        );
+        const expectedDurationMs = service.durationMinutes * MS_PER_MINUTE;
+        if (end.getTime() - start.getTime() !== expectedDurationMs) {
+          throw new InvalidTimeSlotError(
+            `La duración del horario debe coincidir exactamente con los ${service.durationMinutes} minutos del servicio.`
+          );
+        }
+
+        const localDate = formatInTimeZone(start, tenant.timezone).date;
+        const [effectiveWindows, scheduleBlocks] = await Promise.all([
+          resolveEffectiveWorkingWindows(tx, {
+            tenantId: tenant.id,
+            resourceId: resource.id,
+            date: localDate,
+            timeZone: tenant.timezone
+          }),
+          listScheduleBlocksForRange(tx, {
+            tenantId: tenant.id,
+            resourceId: resource.id,
+            rangeStart: start,
+            rangeEnd: end
+          })
+        ]);
+
+        const blockedRanges = scheduleBlocks.map((block) => ({
+          start: block.start,
+          end: block.end
+        }));
+
+        if (
+          !isTimeSlotWithinWorkingWindows(
+            { start, end },
+            tenant.timezone,
+            effectiveWindows,
+            blockedRanges
+          )
+        ) {
+          throw new InvalidTimeSlotError(
+            "El horario seleccionado está fuera del horario laboral o se encuentra bloqueado."
+          );
+        }
+
+        const createdBooking = await createBooking(tx, {
+          tenantId: tenant.id,
+          resourceId: resource.id,
+          serviceId: service.id,
+          mode: service.mode,
+          timeSlot: { start, end },
+          customerName: input.customerName,
+          customerPhone: input.customerPhone,
+          generalNote: input.generalNote ?? null
+        });
+
+        let slotOccupied = createdBooking.mode === "one_to_one";
+        if (createdBooking.mode === "group") {
+          const occupancies = await listGroupOccupanciesForRange(tx, {
+            tenantId: tenant.id,
+            resourceId: resource.id,
+            serviceId: service.id,
+            rangeStart: start,
+            rangeEnd: end
+          });
+
+          const currentSession = occupancies.find(
+            (occupancy) =>
+              occupancy.id === createdBooking.groupSessionId ||
+              (occupancy.start.getTime() === start.getTime() &&
+                occupancy.end.getTime() === end.getTime())
+          );
+
+          slotOccupied =
+            currentSession !== undefined &&
+            currentSession.bookedCount >= currentSession.capacity;
+        }
+
+        return {
+          booking: createdBooking,
+          shouldPublishSlotOccupied: slotOccupied
+        };
       }
-
-      const expectedDurationMs = service.durationMinutes * MS_PER_MINUTE;
-      if (end.getTime() - start.getTime() !== expectedDurationMs) {
-        throw new InvalidTimeSlotError(
-          `La duración del horario debe coincidir exactamente con los ${service.durationMinutes} minutos del servicio.`
-        );
-      }
-
-      return createBooking(tx, {
-        tenantId: tenant.id,
-        resourceId: resource.id,
-        serviceId: service.id,
-        mode: service.mode,
-        timeSlot: { start, end },
-        customerName: input.customerName,
-        customerPhone: input.customerPhone,
-        generalNote: input.generalNote ?? null
-      });
-    });
+    );
 
     const payload = bookingResponseSchema.parse({
       id: booking.id,
@@ -102,15 +163,17 @@ export async function POST(request: Request, context: TenantRouteContext) {
       createdAt: booking.createdAt.toISOString()
     });
 
-    publishAvailabilityEvent({
-      type: "slot_occupied",
-      tenantSlug: tenant.slug,
-      resourceId: booking.resourceId,
-      serviceId: booking.serviceId,
-      startAt: booking.timeSlot.start.toISOString(),
-      endAt: booking.timeSlot.end.toISOString(),
-      emittedAt: new Date().toISOString()
-    });
+    if (shouldPublishSlotOccupied) {
+      publishAvailabilityEvent({
+        type: "slot_occupied",
+        tenantSlug: tenant.slug,
+        resourceId: booking.resourceId,
+        serviceId: booking.serviceId,
+        startAt: booking.timeSlot.start.toISOString(),
+        endAt: booking.timeSlot.end.toISOString(),
+        emittedAt: new Date().toISOString()
+      });
+    }
 
     return jsonNoStore(payload, 201);
   } catch (error: unknown) {

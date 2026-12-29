@@ -2,21 +2,15 @@ import {
   tenantCatalogResponseSchema,
   type AvailableSlot
 } from "@agenda-core/api";
-import {
-  calculateAvailableSlots,
-  DEFAULT_WORKING_WINDOW,
-  formatInTimeZone,
-  localDateTimeToUtc
-} from "@agenda-core/core";
+import { formatInTimeZone } from "@agenda-core/core";
 import {
   getPublicTenantBySlug,
-  getTenantCatalogBySlug,
-  listBlockingBookingsForRange,
-  withTenant
+  getTenantCatalogBySlug
 } from "@agenda-core/db";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BookingExperience } from "../../components/booking/BookingExperience";
+import { getAvailabilityForDate } from "../../lib/availability-service";
 import { getWebDb } from "../../lib/db";
 
 export const dynamic = "force-dynamic";
@@ -93,44 +87,13 @@ export default async function TenantBookingPage({
   let initialSlots: AvailableSlot[] = [];
 
   if (initialService && initialResource) {
-    const rangeStart = localDateTimeToUtc(
-      initialDate,
-      DEFAULT_WORKING_WINDOW.startTime,
-      publicCatalog.tenant.timezone
-    );
-    const rangeEnd = localDateTimeToUtc(
-      initialDate,
-      DEFAULT_WORKING_WINDOW.endTime,
-      publicCatalog.tenant.timezone
-    );
-
-    const existingBookings = await withTenant(
-      db,
-      publicCatalog.tenant.id,
-      async (tx) =>
-        listBlockingBookingsForRange(tx, {
-          tenantId: publicCatalog.tenant.id,
-          resourceId: initialResource.id,
-          rangeStart,
-          rangeEnd
-        })
-    );
-
-    const availableSlots = calculateAvailableSlots({
-      date: initialDate,
-      timeZone: publicCatalog.tenant.timezone,
-      window: DEFAULT_WORKING_WINDOW,
-      durationMinutes: initialService.durationMinutes,
-      existingBookings
+    const availability = await getAvailabilityForDate(db, {
+      tenant: publicCatalog.tenant,
+      service: initialService,
+      resource: initialResource,
+      date: initialDate
     });
-
-    initialSlots = availableSlots.map((slot) => ({
-      startAt: slot.start.toISOString(),
-      endAt: slot.end.toISOString(),
-      localStart: formatInTimeZone(slot.start, publicCatalog.tenant.timezone)
-        .time,
-      localEnd: formatInTimeZone(slot.end, publicCatalog.tenant.timezone).time
-    }));
+    initialSlots = availability.slots;
   }
 
   return (

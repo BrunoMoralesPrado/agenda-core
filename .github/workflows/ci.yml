@@ -67,4 +67,4 @@ jobs:
         env:
           DATABASE_MIGRATION_URL: postgresql://postgres:postgres@localhost:5432/agenda_core_test
           DATABASE_URL: postgresql://app_user:app_user_dev_pass@localhost:5432/agenda_core_test
-        run: pnpm test
+        run: pnpm exec turbo run test --concurrency=1

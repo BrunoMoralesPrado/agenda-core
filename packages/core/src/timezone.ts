@@ -195,6 +195,20 @@ function getTimeZoneOffsetMs(utcMs: number, timeZone: string): number {
 }
 
 /**
+ * Returns the day of the week (`0` = Sunday .. `6` = Saturday) for a local
+ * calendar date (`YYYY-MM-DD`) validated against the specified IANA timezone.
+ */
+export function getDayOfWeekInTimeZone(
+  dateIso: string,
+  timeZone: string,
+): number {
+  const { year, month, day } = parseDateIso(dateIso);
+  getFormatter(timeZone);
+
+  return new Date(buildUtcTimestamp(year, month, day, 12, 0, 0)).getUTCDay();
+}
+
+/**
  * Formats a UTC `Date` into local `YYYY-MM-DD` and `HH:mm` strings for the given IANA timezone.
  */
 export function formatInTimeZone(

@@ -272,3 +272,59 @@ export async function listBlockingBookingsForRange(
     }
   );
 }
+
+export async function listOneToOneBlockingBookingsForRange(
+  executor: DbExecutor,
+  params: ListBlockingBookingsForRangeParams
+): Promise<ExistingBookingInterval[]> {
+  const { rangeStart, rangeEnd } = params;
+
+  if (
+    !(rangeStart instanceof Date) ||
+    !(rangeEnd instanceof Date) ||
+    Number.isNaN(rangeStart.getTime()) ||
+    Number.isNaN(rangeEnd.getTime()) ||
+    rangeStart.getTime() >= rangeEnd.getTime()
+  ) {
+    throw new InvalidTimeSlotError(
+      "El rango de consulta debe tener una fecha de inicio anterior a la fecha de fin."
+    );
+  }
+
+  return runInTenantScope(
+    executor,
+    params.tenantId,
+    async (tx, normalizedTenantId) => {
+      const normalizedResourceId = normalizeString(params.resourceId);
+      if (
+        normalizedResourceId.length === 0 ||
+        !isValidUuid(normalizedResourceId)
+      ) {
+        return [];
+      }
+
+      const rows = await tx
+        .select({
+          timeSlot: bookings.timeSlot,
+          status: bookings.status
+        })
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.tenantId, normalizedTenantId),
+            eq(bookings.resourceId, normalizedResourceId),
+            eq(bookings.mode, "one_to_one"),
+            inArray(bookings.status, BLOCKING_BOOKING_STATUSES),
+            sql`${bookings.timeSlot} && tstzrange(${rangeStart.toISOString()}::timestamptz, ${rangeEnd.toISOString()}::timestamptz, '[)')`
+          )
+        )
+        .orderBy(sql`lower(${bookings.timeSlot}) asc`);
+
+      return rows.map((row) => ({
+        start: row.timeSlot.start,
+        end: row.timeSlot.end,
+        status: row.status
+      }));
+    }
+  );
+}

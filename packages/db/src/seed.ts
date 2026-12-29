@@ -3,7 +3,15 @@ import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { createDbClient } from "./client";
 import { requireDatabaseMigrationUrl } from "./env";
-import { bookings, resources, services, tenants } from "./schema";
+import { upsertWorkingSchedules } from "./repositories/schedules";
+import { upsertTenantWhatsAppConfig } from "./repositories/whatsapp";
+import {
+  bookings,
+  resources,
+  services,
+  tenants,
+  workingSchedules
+} from "./schema";
 import { withTenant } from "./tenant";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -121,6 +129,27 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
           }
         });
 
+      // Estudio Pulso Fitness: lunes-domingo (0..6) 09:00–19:00
+      await upsertWorkingSchedules(
+        tx,
+        fitnessTenant.id,
+        [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+          resourceId: null,
+          dayOfWeek,
+          startTime: "09:00",
+          endTime: "19:00",
+          isActive: true
+        }))
+      );
+
+      await upsertTenantWhatsAppConfig(tx, {
+        tenantId: fitnessTenant.id,
+        phoneNumberId: "100000000000001",
+        displayPhoneE164: "+525500000900",
+        isVerified: false,
+        dailyQuotaLimit: 100
+      });
+
       await tx
         .insert(bookings)
         .values({
@@ -206,6 +235,33 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
             capacity: sql`excluded.capacity`
           }
         });
+
+      // Consultorio Norte Demo: lunes-sábado (1..6) 09:00–18:00 (domingo cerrado)
+      await tx
+        .delete(workingSchedules)
+        .where(
+          sql`tenant_id = ${clinicTenant.id}::uuid AND resource_id IS NULL AND day_of_week = 0`
+        );
+
+      await upsertWorkingSchedules(
+        tx,
+        clinicTenant.id,
+        [1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+          resourceId: null,
+          dayOfWeek,
+          startTime: "09:00",
+          endTime: "18:00",
+          isActive: true
+        }))
+      );
+
+      await upsertTenantWhatsAppConfig(tx, {
+        tenantId: clinicTenant.id,
+        phoneNumberId: "200000000000002",
+        displayPhoneE164: "+525500000901",
+        isVerified: false,
+        dailyQuotaLimit: 100
+      });
 
       await tx
         .insert(bookings)

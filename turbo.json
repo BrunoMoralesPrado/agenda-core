@@ -3,7 +3,11 @@
   "globalPassThroughEnv": [
     "DATABASE_URL",
     "DATABASE_MIGRATION_URL",
-    "DB_POOL_MAX"
+    "DB_POOL_MAX",
+    "WHATSAPP_APP_SECRET",
+    "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+    "WHATSAPP_ACCESS_TOKEN",
+    "WHATSAPP_API_VERSION"
   ],
   "tasks": {
     "build": {

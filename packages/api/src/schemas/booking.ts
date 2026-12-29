@@ -172,9 +172,55 @@ export const availableSlotSchema = z
     endAt: isoDateTimeSchema,
     localStart: localTimeHmSchema,
     localEnd: localTimeHmSchema,
+    remainingSpots: z.number().int().positive().optional(),
+    capacity: z.number().int().positive().optional(),
   })
   .refine((slot) => Date.parse(slot.endAt) > Date.parse(slot.startAt), {
     message: "La hora de fin debe ser posterior a la hora de inicio.",
+    path: ["endAt"],
+  });
+
+export const workingScheduleSchema = z
+  .object({
+    id: z.string().uuid("El identificador del horario no es válido.").optional(),
+    resourceId: z
+      .string()
+      .uuid("Selecciona un especialista o espacio válido.")
+      .nullable()
+      .optional(),
+    dayOfWeek: z
+      .number()
+      .int("El día de la semana debe ser un número entero.")
+      .min(0, "El día de la semana debe estar entre 0 y 6.")
+      .max(6, "El día de la semana debe estar entre 0 y 6."),
+    startTime: localTimeHmSchema,
+    endTime: localTimeHmSchema,
+    isActive: z.boolean(),
+  })
+  .refine((schedule) => schedule.startTime < schedule.endTime, {
+    message: "La hora de cierre debe ser posterior a la hora de apertura.",
+    path: ["endTime"],
+  });
+
+export const scheduleBlockSchema = z
+  .object({
+    id: z.string().uuid("El identificador del bloqueo no es válido.").optional(),
+    resourceId: z
+      .string()
+      .uuid("Selecciona un especialista o espacio válido.")
+      .nullable()
+      .optional(),
+    startAt: isoDateTimeSchema,
+    endAt: isoDateTimeSchema,
+    reason: z
+      .string()
+      .trim()
+      .max(240, "El motivo del bloqueo no puede superar 240 caracteres.")
+      .nullable()
+      .optional(),
+  })
+  .refine((block) => Date.parse(block.endAt) > Date.parse(block.startAt), {
+    message: "La hora de fin del bloqueo debe ser posterior a la hora de inicio.",
     path: ["endAt"],
   });
 
@@ -199,4 +245,6 @@ export type PublicResource = z.infer<typeof publicResourceSchema>;
 export type PublicService = z.infer<typeof publicServiceSchema>;
 export type TenantCatalogResponse = z.infer<typeof tenantCatalogResponseSchema>;
 export type AvailableSlot = z.infer<typeof availableSlotSchema>;
+export type WorkingSchedule = z.infer<typeof workingScheduleSchema>;
+export type ScheduleBlock = z.infer<typeof scheduleBlockSchema>;
 export type AvailabilityResponse = z.infer<typeof availabilityResponseSchema>;
