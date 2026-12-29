@@ -2,12 +2,15 @@ export {
   BookingConflictError,
   DEFAULT_BOOKING_CONFLICT_MESSAGE,
   DomainError,
+  ForbiddenError,
   InvalidTimeSlotError,
   ResourceNotFoundError,
   TenantContextMissingError,
+  UnauthorizedError,
 } from "./errors";
 
 export {
+  ADMIN_USER_ROLES,
   BOOKING_STATUSES,
   OUTBOX_EVENT_STATUSES,
   OUTBOX_EVENT_TYPES,
@@ -18,6 +21,7 @@ export {
   WHATSAPP_DIRECTIONS,
   WHATSAPP_MESSAGE_STATUSES,
   WHATSAPP_REPLY_ACTIONS,
+  type AdminUserRole,
   type BookingStatus,
   type ExistingBookingInterval,
   type ExistingGroupOccupancy,
