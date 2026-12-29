@@ -35,12 +35,13 @@ Toda la persistencia y la mensajería interna operan sobre una sola instancia de
 
 Todos los negocios comparten esquema físico bajo aislamiento fuerte garantizado por PostgreSQL:
 
-1. **Columna `tenant_id` obligatoria:** toda tabla operativa (`resources`, `services`, `bookings`, `working_schedules`, `schedule_blocks`, `group_sessions`, `outbox_events`, `tenant_whatsapp_configs`, `whatsapp_messages`) incluye `tenant_id` con referencia a `tenants(id)`.
+1. **Columna `tenant_id` obligatoria:** toda tabla operativa (`resources`, `services`, `bookings`, `working_schedules`, `schedule_blocks`, `group_sessions`, `outbox_events`, `tenant_whatsapp_configs`, `whatsapp_messages`, `tenant_users`, `admin_sessions`) incluye `tenant_id` con referencia a `tenants(id)`.
 2. **Separación de roles de base de datos:**
    - Las migraciones y tareas administrativas se ejecutan con `DATABASE_MIGRATION_URL` (rol propietario).
    - La aplicación web, el worker y las pruebas se conectan mediante `DATABASE_URL` usando el rol restringido `app_user` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`).
    - Sobre la tabla `tenants`, `app_user` solo posee permiso `SELECT` en columnas públicas (`id`, `slug`, `name`, `timezone`, `niche`) para resolver rutas `/[slug]`, sin permisos de escritura.
    - Para webhooks entrantes de Meta donde solo se recibe `phone_number_id` antes de conocer el negocio, la función `SECURITY DEFINER` `public.resolve_tenant_by_whatsapp_phone_number_id(text)` (`SET search_path = public, pg_temp`, `REVOKE ALL FROM PUBLIC`, `GRANT EXECUTE TO app_user`) devuelve exclusivamente el `tenant_id` correspondiente sin exponer `tenant_whatsapp_configs` fuera de RLS.
+   - De igual forma, para autenticar peticiones entrantes del panel administrativo a partir de la cookie opaca antes de establecer `app.tenant_id`, la función `SECURITY DEFINER` `public.resolve_admin_session_by_token_hash(text)` resuelve únicamente `(session_id, tenant_id, user_id, expires_at)` para sesiones vigentes (`revoked_at IS NULL AND expires_at > now()`) sin abrir lectura global sobre `admin_sessions`.
 3. **Row-Level Security forzada y fail-closed:**
    - Cada tabla operativa activa `ENABLE ROW LEVEL SECURITY` y `FORCE ROW LEVEL SECURITY`.
    - Las políticas para `app_user` evalúan `USING` y `WITH CHECK` contra:
@@ -51,9 +52,17 @@ Todos los negocios comparten esquema físico bajo aislamiento fuerte garantizado
 4. **Contexto por transacción (`withTenant`):**
    - El helper `withTenant(db, tenantId, fn)` valida que `tenantId` sea un UUID bien formado, abre una transacción y fija `SELECT set_config('app.tenant_id', tenantId, true)` con alcance estrictamente local a esa transacción, evitando contaminación en el pool de conexiones.
 5. **Llaves foráneas compuestas cross-tenant:**
-   - `resources`, `services`, `group_sessions` y `bookings` declaran restricciones `UNIQUE (tenant_id, id)`.
-   - `bookings`, `working_schedules`, `schedule_blocks`, `group_sessions`, `outbox_events` y `whatsapp_messages` referencian recursos, servicios, sesiones grupales o reservas mediante llaves foráneas compuestas con `tenant_id`, impidiendo vínculos cruzados entre negocios incluso con privilegios administrativos (`SQLSTATE 23503`).
+   - `resources`, `services`, `group_sessions`, `bookings` y `tenant_users` declaran restricciones `UNIQUE (tenant_id, id)`.
+   - `bookings`, `working_schedules`, `schedule_blocks`, `group_sessions`, `outbox_events`, `whatsapp_messages` y `admin_sessions` referencian recursos, servicios, sesiones grupales, reservas o usuarios mediante llaves foráneas compuestas con `tenant_id`, impidiendo vínculos cruzados entre negocios incluso con privilegios administrativos (`SQLSTATE 23503`).
 6. **Verificación continua:** toda tabla nueva debe acompañarse de pruebas de integración contra PostgreSQL real que comprueben lectura aislada, bloqueo de mutaciones cruzadas y comportamiento fail-closed sin contexto.
+
+### Autenticación Administrativa Multi-Tenant
+
+El acceso al panel operativo `/[slug]/admin` y a las rutas `/api/admin/**` mantiene aislamiento por negocio de extremo a extremo sin dependencias externas de sesión:
+
+- **Credenciales y almacenamiento (`tenant_users`):** cada cuenta administrativa pertenece a un único `tenant_id` (`role IN ('owner', 'staff')`, correo normalizado único por `(tenant_id, email)`). Las contraseñas se derivan en servidor mediante `scrypt` (`node:crypto`, salt aleatorio de 16 bytes, comparación en tiempo constante `timingSafeEqual` y cálculo dummy ante negocio o correo inexistente para evitar enumeración por temporización). El módulo `@agenda-core/core/auth-server` se exporta como subpath exclusivo de servidor para conservar isomórfico el barrel raíz de `@agenda-core/core`.
+- **Sesiones opacas y cookies (`admin_sessions`):** al iniciar sesión se emite un token aleatorio de 32 bytes en la cookie `agenda_admin_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` en producción, vigencia de 7 días), almacenando en PostgreSQL únicamente su resumen SHA-256 (`token_hash`) vinculado por llave foránea compuesta `(tenant_id, user_id)` y protegido por `FORCE ROW LEVEL SECURITY`.
+- **Resolución y autorización cross-tenant (`401` / `403`):** cada solicitud resuelve el hash mediante `public.resolve_admin_session_by_token_hash(text)` (`SECURITY DEFINER`), verifica bajo `withTenant` que la cuenta siga activa en `tenant_users` y exige coincidencia exacta entre `session.tenant.slug` y el parámetro `[slug]` de la ruta; cualquier intento de operar sobre otro negocio responde `403 Forbidden`, y las mutaciones validan mismo origen (`Origin`) cuando el encabezado está presente.
 
 ## 4. Integridad de Reservas, Horarios y Control de Concurrencia
 
