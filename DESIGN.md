@@ -1,6 +1,6 @@
 # Sistema de Diseño — Agenda Core
 
-Este documento define las reglas visuales, tipográficas, de interacción y de accesibilidad para la vista pública de reservas (`/[slug]`), la portada de demostración (`/`) y el futuro panel operativo de **Agenda Core**.
+Este documento define las reglas visuales, tipográficas, de interacción y de accesibilidad para la vista pública de reservas (`/[slug]`), la portada de demostración (`/`) y el panel operativo (`/[slug]/admin`) de **Agenda Core**.
 
 ---
 
@@ -143,3 +143,27 @@ Si dos personas pulsan confirmar sobre el mismo horario casi al mismo instante y
 2. **Limpia únicamente** la selección del horario que acaba de ocuparse.
 3. **Muestra un bloque de alerta** (`role="alert"`, fondo `--state-conflict-bg`, borde completo `--state-conflict-border`, texto `--state-conflict`) redactado en español directo: explica que otra persona acaba de apartar ese horario y pide seleccionar una nueva hora disponible.
 4. **Recarga de inmediato** la disponibilidad actualizada para la fecha y el servicio elegidos, trasladando la atención a la cuadrícula de horarios libres para completar la reserva en un solo toque adicional.
+
+
+---
+
+## 7. Panel Operativo del Negocio (`/admin/login` y `/[slug]/admin`)
+
+El panel operativo mantiene exactamente la misma paleta, tipografía y ergonomía táctil que la vista pública para ofrecer una herramienta clara en mostrador, tableta o teléfono móvil.
+
+### Acceso y Aislamiento Visual entre Negocios
+- **Formulario de acceso (`/admin/login`):** combina selector nativo de negocio (`autoComplete="organization"`), correo (`type="email"`, `autoComplete="username"`) y contraseña (`autoComplete="current-password"`) con alternador explícito para mostrar u ocultar el texto capturado, validación progresiva y avisos `role="alert"` con borde en los cuatro lados.
+- **Vista de acceso restringido (`403`):** cuando una cuenta autenticada intenta abrir el panel de otro `slug`, se presenta una pantalla sobria que explica la restricción sin exponer nombres, catálogo ni métricas del negocio ajeno, ofreciendo acceso directo al propio panel o al cambio de cuenta.
+
+### Navegación Operativa y Vistas Responsivas
+- **Pestañas accesibles (`role="tablist"`):** una sola fila desplazable horizontalmente organiza las tres áreas de trabajo (`Agenda`, `Servicios y recursos`, `Horarios y bloqueos`) con navegación por teclado (`ArrowLeft`, `ArrowRight`, `Home`, `End`) y subrayado estructural de `3px` en `--accent` para no depender únicamente del color.
+- **Agenda en vivo (tarjetas en móvil y tabla en escritorio):**
+  - En pantallas estrechas (`md:hidden`), cada cita se presenta como una tarjeta con horario, estado, teléfono y acciones de altura mínima `48px`.
+  - En escritorio (`hidden md:block`), los registros se ordenan en una `<table>` semántica dentro de una región desplazable por teclado (`tabindex="0"`, `role="region"`), encabezados fijos (`sticky`) y cifras alineadas mediante `tabular-nums`.
+  - La agenda escucha la conexión SSE del negocio para refrescar citas al instante cuando se ocupan, confirman o liberan horarios.
+- **Catálogo y horarios:** formularios directos para dar de alta o editar especialistas, salas y servicios (fijando `capacity = 1` en citas individuales y habilitando cupos múltiples en sesiones grupales), configurar la jornada semanal de lunes a domingo por negocio o recurso y registrar bloqueos temporales en la zona horaria del negocio.
+
+### Confirmación con `<dialog>` Nativo (`ConfirmActionDialog`)
+- Las acciones destructivas —como cancelar una cita vigente o eliminar un bloqueo de horario— utilizan el elemento `<dialog>` nativo abierto mediante `showModal()`, sin librerías externas ni atributos redundantes (`role="dialog"` o `aria-modal`).
+- **Cierre ligero y teclado:** soporta cierre con tecla `Escape`, gesto atrás en móvil y toque fuera del cuadro sobre `::backdrop` (`closedby="any"` con respaldo por coordenadas `pointerdown`/`pointerup` para navegadores sin soporte nativo), conteniendo el desplazamiento con `overscroll-behavior: contain` sin bloquear el `overflow` de `<body>`.
+- **Foco seguro:** en confirmaciones destructivas (`--state-conflict`), el foco inicial aterriza sobre el botón seguro de conservación/cancelación y al cerrarse regresa automáticamente al botón que invocó el diálogo.

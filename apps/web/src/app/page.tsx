@@ -105,6 +105,13 @@ export default function HomePage() {
               Agenda Core
             </span>
           </div>
+
+          <Link
+            href="/admin/login"
+            className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center rounded-xl border border-subtle bg-surface px-3.5 py-2 text-[0.9375rem] font-medium text-primary hover:border-accent hover:bg-accent-soft/45"
+          >
+            Panel del negocio
+          </Link>
         </div>
       </header>
 
