@@ -58,7 +58,9 @@ export default async function TenantBookingPage({
       slug: catalog.tenant.slug,
       name: catalog.tenant.name,
       timezone: catalog.tenant.timezone,
-      niche: catalog.tenant.niche
+      niche: catalog.tenant.niche,
+      themeId: catalog.tenant.themeId,
+      colorMode: catalog.tenant.colorMode
     },
     resources: catalog.resources.map((resource) => ({
       id: resource.id,
@@ -81,6 +83,7 @@ export default async function TenantBookingPage({
   ).date;
   const initialService =
     publicCatalog.services.find((service) => service.mode === "one_to_one") ??
+    publicCatalog.services[0] ??
     null;
   const initialResource = publicCatalog.resources[0] ?? null;
 

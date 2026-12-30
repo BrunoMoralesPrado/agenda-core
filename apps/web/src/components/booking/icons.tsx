@@ -71,6 +71,36 @@ export function UserIcon({ size = 18, ...props }: BookingIconProps) {
   );
 }
 
+export function UsersGroupIcon({ size = 18, ...props }: BookingIconProps) {
+  return (
+    <svg {...baseIconProps(size, props)}>
+      <circle cx="9" cy="8.5" r="3" />
+      <path d="M3.75 18.75c1.1-2.45 2.95-3.65 5.25-3.65s4.15 1.2 5.25 3.65" />
+      <circle cx="16.5" cy="9.25" r="2.35" />
+      <path d="M15.75 15.35c1.85.2 3.35 1.25 4.25 3.4" />
+    </svg>
+  );
+}
+
+export function HelpCircleIcon({ size = 18, ...props }: BookingIconProps) {
+  return (
+    <svg {...baseIconProps(size, props)}>
+      <circle cx="12" cy="12" r="8.75" />
+      <path d="M9.65 9.35a2.45 2.45 0 0 1 4.75.8c0 1.65-2.4 2.15-2.4 3.45" />
+      <path d="M12 16.85h.01" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ size = 18, ...props }: BookingIconProps) {
+  return (
+    <svg {...baseIconProps(size, props)}>
+      <path d="M6.75 6.75l10.5 10.5" />
+      <path d="M17.25 6.75L6.75 17.25" />
+    </svg>
+  );
+}
+
 export function ChevronLeftIcon({ size = 18, ...props }: BookingIconProps) {
   return (
     <svg {...baseIconProps(size, props)}>
