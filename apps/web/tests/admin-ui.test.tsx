@@ -10,11 +10,12 @@ import type {
   PublicTenantResponse
 } from "@agenda-core/api";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminDashboard } from "../src/components/admin/AdminDashboard";
 import { AdminLoginForm } from "../src/components/admin/AdminLoginForm";
+import { BookingInspectorPanel } from "../src/components/admin/BookingInspectorPanel";
 
 const mockPush = vi.fn();
 const mockRefresh = vi.fn();
@@ -260,12 +261,31 @@ describe("Admin UI components", () => {
   });
 
   describe("AdminDashboard", () => {
-    it("permite cambiar pestañas, cambiar Día/Semana, confirmar y cancelar reserva con dialog nativo, crear servicio y crear bloqueo", async () => {
+    it("permite cambiar Día/Mes/Año, crear cita manual, confirmar/cancelar con diálogo, abrir ayuda, gestionar catálogo/bloqueos/apariencia y cerrar todas las sesiones", async () => {
       const user = userEvent.setup();
+      const CREATED_BOOKING_ID = "99999999-9999-4999-8999-999999999999";
 
       fetchMock.mockImplementation(async (input, init) => {
         const url = typeof input === "string" ? input : input.toString();
         const method = (init?.method ?? "GET").toUpperCase();
+
+        if (
+          method === "GET" &&
+          url.includes(`/api/admin/tenants/${MOCK_TENANT.slug}/bookings/summary`)
+        ) {
+          return jsonResponse({
+            tenantSlug: MOCK_TENANT.slug,
+            timezone: MOCK_TENANT.timezone,
+            year: 2026,
+            months: Array.from({ length: 12 }, (_, idx) => ({
+              month: idx + 1,
+              totalCount: idx === 6 ? 1 : 0,
+              confirmedCount: 0,
+              pendingCount: idx === 6 ? 1 : 0,
+              cancelledCount: 0
+            }))
+          });
+        }
 
         if (
           method === "GET" &&
@@ -274,10 +294,40 @@ describe("Admin UI components", () => {
           return jsonResponse({
             tenantSlug: MOCK_TENANT.slug,
             timezone: MOCK_TENANT.timezone,
-            from: "2026-07-13",
-            to: "2026-07-19",
+            from: "2026-07-01",
+            to: "2026-07-31",
             bookings: MOCK_BOOKINGS
           });
+        }
+
+        if (
+          method === "POST" &&
+          url.endsWith(`/api/admin/tenants/${MOCK_TENANT.slug}/bookings`)
+        ) {
+          return jsonResponse(
+            {
+              id: CREATED_BOOKING_ID,
+              tenantId: TENANT_ID,
+              resourceId: RESOURCE_ID,
+              serviceId: SERVICE_ID,
+              mode: "one_to_one",
+              status: "confirmed",
+              startAt: "2026-07-15T18:00:00.000Z",
+              endAt: "2026-07-15T19:00:00.000Z",
+              customerName: "Laura Manual Demo",
+              customerPhone: "+525500009999",
+              generalNote: "Cita anotada en recepción",
+              createdAt: "2026-07-15T12:00:00.000Z",
+              resourceName: "Coach Valeria Demo",
+              serviceName: "Entrenamiento 1 a 1",
+              serviceDurationMinutes: 60,
+              localDate: "2026-07-15",
+              localStart: "12:00",
+              localEnd: "13:00",
+              expiresAt: null
+            },
+            201
+          );
         }
 
         if (
@@ -354,6 +404,24 @@ describe("Admin UI components", () => {
           );
         }
 
+        if (
+          method === "PATCH" &&
+          url.endsWith(`/api/admin/tenants/${MOCK_TENANT.slug}/appearance`)
+        ) {
+          return jsonResponse({
+            ...MOCK_TENANT,
+            themeId: "niebla-pizarra",
+            colorMode: "dark"
+          });
+        }
+
+        if (
+          method === "POST" &&
+          url.endsWith("/api/admin/auth/logout-all")
+        ) {
+          return jsonResponse({ ok: true });
+        }
+
         return jsonResponse({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);
       });
 
@@ -372,10 +440,8 @@ describe("Admin UI components", () => {
         />
       );
 
-      // 1. Agenda tab: switch Día -> Semana
-      const weekBtn = screen.getByRole("button", { name: "Semana" });
-      await user.click(weekBtn);
-
+      // 1. Agenda tab: switch Día -> Mes -> Año -> Día
+      await user.click(screen.getByRole("button", { name: "Mes" }));
       await waitFor(() => {
         expect(
           fetchMock.mock.calls.some(([url]) =>
@@ -384,12 +450,35 @@ describe("Admin UI components", () => {
         ).toBe(true);
       });
 
-      // 2. Confirm booking
-      const confirmButtons = screen.getAllByRole("button", {
-        name: /confirmar/i
+      await user.click(screen.getByRole("button", { name: "Año" }));
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            String(url).includes("/bookings/summary?year=2026")
+          )
+        ).toBe(true);
       });
-      expect(confirmButtons.length).toBeGreaterThan(0);
-      await user.click(confirmButtons[0]!);
+
+      await user.click(screen.getByRole("button", { name: "Día" }));
+
+      // 2. Open booking detail and confirm + cancel via native <dialog>
+      const bookingButtons = screen.getAllByRole("button", {
+        name: /Carlos Demo/i
+      });
+      await user.click(bookingButtons[0]!);
+
+      const confirmBtn = screen.getAllByRole("button", { name: /^Confirmar$/i })[0]!;
+      await user.click(confirmBtn);
+
+      const confirmDialog = Array.from(
+        document.querySelectorAll("dialog[open]")
+      ).at(-1);
+      expect(confirmDialog).toBeDefined();
+      await user.click(
+        within(confirmDialog as HTMLElement).getByRole("button", {
+          name: /sí, confirmar cita/i
+        })
+      );
 
       await waitFor(() => {
         expect(
@@ -401,20 +490,18 @@ describe("Admin UI components", () => {
         ).toBe(true);
       });
 
-      // 3. Cancel booking via native <dialog>
-      const cancelButtons = screen.getAllByRole("button", {
-        name: /cancelar/i
-      });
-      expect(cancelButtons.length).toBeGreaterThan(0);
-      await user.click(cancelButtons[0]!);
+      const cancelBtn = screen.getAllByRole("button", { name: /^Cancelar$/i })[0]!;
+      await user.click(cancelBtn);
 
-      const dialog = document.querySelector("dialog[open]");
-      expect(dialog).not.toBeNull();
-      const confirmCancelBtn = within(dialog as HTMLElement).getByRole(
-        "button",
-        { name: /sí, cancelar cita/i }
+      const cancelDialog = Array.from(
+        document.querySelectorAll("dialog[open]")
+      ).at(-1);
+      expect(cancelDialog).toBeDefined();
+      await user.click(
+        within(cancelDialog as HTMLElement).getByRole("button", {
+          name: /sí, cancelar cita/i
+        })
       );
-      await user.click(confirmCancelBtn);
 
       await waitFor(() => {
         expect(
@@ -426,9 +513,48 @@ describe("Admin UI components", () => {
         ).toBe(true);
       });
 
-      // 4. Switch to "Servicios y recursos" tab and create a service
+      // 3. Open and submit manual booking panel
+      const newBookingBtns = screen.getAllByRole("button", {
+        name: /nueva cita|anotar cita|anotar otra cita/i
+      });
+      await user.click(newBookingBtns[0]!);
+
+      const manualNameInput = screen.getByLabelText(/nombre del cliente/i);
+      const manualPhoneInput = screen.getByLabelText(/teléfono/i);
+      await user.type(manualNameInput, "Laura Manual Demo");
+      await user.type(manualPhoneInput, "5500009999");
+
       await user.click(
-        screen.getByRole("tab", { name: /servicios y recursos/i })
+        screen.getByRole("button", { name: /guardar cita/i })
+      );
+
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(
+            ([url, init]) =>
+              String(url).endsWith(
+                `/api/admin/tenants/${MOCK_TENANT.slug}/bookings`
+              ) && (init?.method ?? "GET").toUpperCase() === "POST"
+          )
+        ).toBe(true);
+      });
+
+      // 4. Open & close "? Ayuda" dialog
+      const helpBtns = screen.getAllByRole("button", { name: /ayuda/i });
+      await user.click(helpBtns[0]!);
+      const helpDialog = Array.from(
+        document.querySelectorAll("dialog[open]")
+      ).at(-1);
+      expect(helpDialog).toBeDefined();
+      await user.click(
+        within(helpDialog as HTMLElement).getByRole("button", {
+          name: /^Entendido$/i
+        })
+      );
+
+      // 5. Switch to "Servicios y espacios" tab and create a service
+      await user.click(
+        screen.getByRole("tab", { name: /servicios y espacios/i })
       );
 
       const catalogPanel = document.getElementById("admin-panel-catalog")!;
@@ -466,7 +592,7 @@ describe("Admin UI components", () => {
         ).toBe(true);
       });
 
-      // 5. Switch to "Horarios y bloqueos" tab and create a schedule block
+      // 6. Switch to "Horarios y bloqueos" tab and create a schedule block
       await user.click(
         screen.getByRole("tab", { name: /horarios y bloqueos/i })
       );
@@ -494,6 +620,149 @@ describe("Admin UI components", () => {
           )
         ).toBe(true);
       });
+
+      // 7. Switch to "Apariencia y enlace" tab and save appearance (PATCH .../appearance)
+      await user.click(
+        screen.getByRole("tab", { name: /apariencia y enlace/i })
+      );
+
+      const appearancePanel = document.getElementById("admin-panel-appearance")!;
+      expect(appearancePanel).not.toHaveAttribute("hidden");
+
+      const nieblaBtn = within(appearancePanel).getByRole("button", {
+        name: /Niebla y Pizarra/i
+      });
+      await user.click(nieblaBtn);
+
+      await user.click(
+        within(appearancePanel).getByRole("button", {
+          name: /guardar apariencia del negocio/i
+        })
+      );
+
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(
+            ([url, init]) =>
+              String(url).endsWith(
+                `/api/admin/tenants/${MOCK_TENANT.slug}/appearance`
+              ) && (init?.method ?? "GET").toUpperCase() === "PATCH"
+          )
+        ).toBe(true);
+      });
+
+      // 8. Logout-all confirmation dialog ("Cerrar todas las sesiones")
+      const logoutAllBtns = screen.getAllByRole("button", {
+        name: /cerrar todas las sesiones/i
+      });
+      await user.click(logoutAllBtns[0]!);
+
+      const logoutDialog = Array.from(
+        document.querySelectorAll("dialog[open]")
+      ).at(-1);
+      expect(logoutDialog).toBeDefined();
+      await user.click(
+        within(logoutDialog as HTMLElement).getByRole("button", {
+          name: /sí, cerrar todas las sesiones/i
+        })
+      );
+
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(
+            ([url, init]) =>
+              String(url).endsWith("/api/admin/auth/logout-all") &&
+              (init?.method ?? "GET").toUpperCase() === "POST"
+          )
+        ).toBe(true);
+      });
+    });
+  });
+
+  describe("BookingInspectorPanel regression (HIGH #2)", () => {
+    it("preserves edited date, time, and resourceId when changing serviceId and resourceId in manual booking form", async () => {
+      const user = userEvent.setup();
+      const RESOURCE_2_ID = "33333333-3333-4333-8333-333333333334";
+      const SERVICE_2_ID = "44444444-4444-4444-8444-444444444445";
+
+      const twoResources: AdminResource[] = [
+        ...MOCK_RESOURCES,
+        {
+          id: RESOURCE_2_ID,
+          name: "Coach Mateo Demo",
+          kind: "specialist",
+          isActive: true,
+          createdAt: "2026-07-02T10:00:00.000Z"
+        }
+      ];
+
+      const twoServices: AdminService[] = [
+        ...MOCK_SERVICES,
+        {
+          id: SERVICE_2_ID,
+          name: "Clase Grupal Demo",
+          durationMinutes: 45,
+          priceCents: 25000,
+          mode: "group",
+          capacity: 10,
+          createdAt: "2026-07-02T10:00:00.000Z"
+        }
+      ];
+
+      render(
+        <BookingInspectorPanel
+          tenantSlug={MOCK_TENANT.slug}
+          timezone={MOCK_TENANT.timezone}
+          todayIso="2026-07-15"
+          anchorDate="2026-07-15"
+          mode="create"
+          isMobileOpen={false}
+          selectedBooking={null}
+          draftSeed={{
+            dateIso: "2026-07-15",
+            timeHm: "09:00",
+            resourceId: RESOURCE_ID
+          }}
+          resources={twoResources}
+          services={twoServices}
+          isConfirming={false}
+          isCancelling={false}
+          onRequestStartCreate={vi.fn()}
+          onCloseMobile={vi.fn()}
+          onCloseInspector={vi.fn()}
+          onBookingCreated={vi.fn()}
+          onConfirmBooking={vi.fn()}
+          onCancelBooking={vi.fn()}
+          onAnnounce={vi.fn()}
+        />
+      );
+
+      const dateInput = screen.getByLabelText("Fecha") as HTMLInputElement;
+      const timeInput = screen.getByLabelText("Hora de inicio") as HTMLInputElement;
+      const serviceSelect = screen.getByLabelText("Servicio") as HTMLSelectElement;
+      const resourceSelect = screen.getByLabelText(
+        "Especialista o espacio"
+      ) as HTMLSelectElement;
+
+      expect(dateInput.value).toBe("2026-07-15");
+      expect(timeInput.value).toBe("09:00");
+      expect(resourceSelect.value).toBe(RESOURCE_ID);
+
+      // Edit date and time away from draftSeed
+      fireEvent.change(dateInput, { target: { value: "2026-07-20" } });
+      fireEvent.change(timeInput, { target: { value: "14:30" } });
+      expect(dateInput.value).toBe("2026-07-20");
+      expect(timeInput.value).toBe("14:30");
+
+      // Now change serviceId and resourceId
+      await user.selectOptions(serviceSelect, SERVICE_2_ID);
+      await user.selectOptions(resourceSelect, RESOURCE_2_ID);
+
+      // Date, time, and chosen resourceId must NOT revert to draftSeed
+      expect(serviceSelect.value).toBe(SERVICE_2_ID);
+      expect(resourceSelect.value).toBe(RESOURCE_2_ID);
+      expect(dateInput.value).toBe("2026-07-20");
+      expect(timeInput.value).toBe("14:30");
     });
   });
 });

@@ -5,12 +5,15 @@ import { createDbClient, type DbConnection } from "./client";
 import { requireDatabaseMigrationUrl, requireDatabaseUrl } from "./env";
 import { resolveAdminSessionByTokenHash } from "./repositories/auth";
 import { getPgErrorCode, getPublicTenantBySlug } from "./repositories/bookings";
+import { updateTenantAppearance } from "./repositories/security";
 import { resolveTenantIdByWhatsAppPhoneNumberId } from "./repositories/whatsapp";
 import {
   adminSessions,
   bookings,
   groupSessions,
+  legalConsents,
   outboxEvents,
+  rateLimitBuckets,
   resources,
   scheduleBlocks,
   services,
@@ -40,6 +43,7 @@ interface SyntheticTenantFixture {
   readonly tenantUserEmail: string;
   readonly adminSessionId: string;
   readonly adminSessionTokenHash: string;
+  readonly legalConsentId: string;
 }
 
 async function expectPgErrorCode(
@@ -94,6 +98,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
     const tenantUserBId = randomUUID();
     const adminSessionAId = randomUUID();
     const adminSessionBId = randomUUID();
+    const legalConsentAId = randomUUID();
+    const legalConsentBId = randomUUID();
 
     tenantA = {
       tenantId: tenantAId,
@@ -112,7 +118,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       tenantUserId: tenantUserAId,
       tenantUserEmail: `admin-rls-a-${suffix}@demo.example`,
       adminSessionId: adminSessionAId,
-      adminSessionTokenHash: `rls-token-hash-a-${suffix}`
+      adminSessionTokenHash: `rls-token-hash-a-${suffix}`,
+      legalConsentId: legalConsentAId
     };
 
     tenantB = {
@@ -132,7 +139,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       tenantUserId: tenantUserBId,
       tenantUserEmail: `admin-rls-b-${suffix}@demo.example`,
       adminSessionId: adminSessionBId,
-      adminSessionTokenHash: `rls-token-hash-b-${suffix}`
+      adminSessionTokenHash: `rls-token-hash-b-${suffix}`,
+      legalConsentId: legalConsentBId
     };
 
     await adminConn.db.insert(tenants).values([
@@ -415,10 +423,41 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
         expiresAt: futureExpiry
       }
     ]);
+
+    const acceptedAt = new Date("2027-05-01T12:00:00.000Z");
+    await adminConn.db.insert(legalConsents).values([
+      {
+        id: tenantA.legalConsentId,
+        tenantId: tenantA.tenantId,
+        userId: tenantA.tenantUserId,
+        consentScope: "account_registration",
+        legalVersion: "2026-04-v1",
+        termsAcceptedAt: acceptedAt,
+        privacyAcceptedAt: acceptedAt,
+        ipHash: `rls-ip-a-${suffix}`,
+        userAgentPreview: "SyntheticAgent/A"
+      },
+      {
+        id: tenantB.legalConsentId,
+        tenantId: tenantB.tenantId,
+        userId: tenantB.tenantUserId,
+        consentScope: "account_registration",
+        legalVersion: "2026-04-v1",
+        termsAcceptedAt: acceptedAt,
+        privacyAcceptedAt: acceptedAt,
+        ipHash: `rls-ip-b-${suffix}`,
+        userAgentPreview: "SyntheticAgent/B"
+      }
+    ]);
   });
 
   afterAll(async () => {
     if (adminConn && tenantA && tenantB) {
+      await adminConn.db
+        .update(tenants)
+        .set({ themeId: "lino-salvia", colorMode: "light" })
+        .where(eq(tenants.id, tenantA.tenantId));
+
       const testTenantIds = [tenantA.tenantId, tenantB.tenantId];
       await adminConn.db
         .delete(bookings)
@@ -465,6 +504,7 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       const visibleWhatsappMessages = await tx.select().from(whatsappMessages);
       const visibleTenantUsers = await tx.select().from(tenantUsers);
       const visibleAdminSessions = await tx.select().from(adminSessions);
+      const visibleLegalConsents = await tx.select().from(legalConsents);
 
       expect(visibleResources).toHaveLength(1);
       expect(visibleResources[0]?.id).toBe(tenantA.resourceId);
@@ -532,6 +572,12 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       expect(visibleAdminSessions[0]?.id).toBe(tenantA.adminSessionId);
       expect(
         visibleAdminSessions.some((s) => s.tenantId === tenantB.tenantId)
+      ).toBe(false);
+
+      expect(visibleLegalConsents).toHaveLength(1);
+      expect(visibleLegalConsents[0]?.id).toBe(tenantA.legalConsentId);
+      expect(
+        visibleLegalConsents.some((c) => c.tenantId === tenantB.tenantId)
       ).toBe(false);
     });
   });
@@ -628,6 +674,16 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
         .where(eq(adminSessions.id, tenantB.adminSessionId))
         .returning();
 
+      const updatedLegalConsents = await tx
+        .update(legalConsents)
+        .set({ legalVersion: "tampered-version" })
+        .where(eq(legalConsents.id, tenantB.legalConsentId))
+        .returning();
+      const deletedLegalConsents = await tx
+        .delete(legalConsents)
+        .where(eq(legalConsents.id, tenantB.legalConsentId))
+        .returning();
+
       expect(updatedBookings).toHaveLength(0);
       expect(deletedBookings).toHaveLength(0);
       expect(updatedSchedules).toHaveLength(0);
@@ -646,6 +702,8 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       expect(deletedTenantUsers).toHaveLength(0);
       expect(updatedAdminSessions).toHaveLength(0);
       expect(deletedAdminSessions).toHaveLength(0);
+      expect(updatedLegalConsents).toHaveLength(0);
+      expect(deletedLegalConsents).toHaveLength(0);
     });
 
     const [bookingB] = await adminConn.db
@@ -790,6 +848,20 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       }),
       "42501"
     );
+
+    await expectPgErrorCode(
+      withTenant(appConn.db, tenantA.tenantId, async (tx) => {
+        await tx.insert(legalConsents).values({
+          tenantId: tenantB.tenantId,
+          userId: tenantB.tenantUserId,
+          consentScope: "account_registration",
+          legalVersion: "2026-04-v1",
+          termsAcceptedAt: new Date(),
+          privacyAcceptedAt: new Date()
+        });
+      }),
+      "42501"
+    );
   });
 
   it("fails closed outside withTenant: SELECT returns 0 rows across all tenant tables and INSERT fails with 42501", async () => {
@@ -812,6 +884,7 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       .from(whatsappMessages);
     const selectedTenantUsers = await appConn.db.select().from(tenantUsers);
     const selectedAdminSessions = await appConn.db.select().from(adminSessions);
+    const selectedLegalConsents = await appConn.db.select().from(legalConsents);
 
     expect(selectedResources).toHaveLength(0);
     expect(selectedServices).toHaveLength(0);
@@ -824,6 +897,7 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
     expect(selectedWhatsappMessages).toHaveLength(0);
     expect(selectedTenantUsers).toHaveLength(0);
     expect(selectedAdminSessions).toHaveLength(0);
+    expect(selectedLegalConsents).toHaveLength(0);
 
     await expectPgErrorCode(
       appConn.db.insert(bookings).values({
@@ -934,6 +1008,46 @@ describe("PostgreSQL RLS multi-tenant isolation", () => {
       appConn.db.delete(tenants).where(eq(tenants.id, tenantA.tenantId)),
       "42501"
     );
+  });
+
+  it("blocks direct SELECT and INSERT on rate_limit_buckets for app_user with SQLSTATE 42501", async () => {
+    await expectPgErrorCode(
+      appConn.db.select().from(rateLimitBuckets),
+      "42501"
+    );
+
+    await expectPgErrorCode(
+      appConn.db.insert(rateLimitBuckets).values({
+        bucketKey: `direct-rls-probe-${randomUUID().slice(0, 8)}`,
+        hitCount: 1,
+        expiresAt: new Date(Date.now() + 60 * 1000)
+      }),
+      "42501"
+    );
+  });
+
+  it("updateTenantAppearance rejects cross-tenant update with 42501 and updates own tenant appearance", async () => {
+    await expectPgErrorCode(
+      withTenant(appConn.db, tenantA.tenantId, async (tx) => {
+        await updateTenantAppearance(tx, {
+          tenantId: tenantB.tenantId,
+          themeId: "niebla-pizarra",
+          colorMode: "dark"
+        });
+      }),
+      "42501"
+    );
+
+    const updated = await updateTenantAppearance(appConn.db, {
+      tenantId: tenantA.tenantId,
+      themeId: "niebla-pizarra",
+      colorMode: "dark"
+    });
+    expect(updated).toBe(true);
+
+    const refreshed = await getPublicTenantBySlug(appConn.db, tenantA.slug);
+    expect(refreshed?.themeId).toBe("niebla-pizarra");
+    expect(refreshed?.colorMode).toBe("dark");
   });
 
   it("enforces composite foreign key (23503) even as admin when mixing tenantA with tenantB resource", async () => {

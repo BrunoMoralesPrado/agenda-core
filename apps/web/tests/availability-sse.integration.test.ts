@@ -5,6 +5,7 @@ import {
   bookingResponseSchema
 } from "@agenda-core/api";
 import { localDateTimeToUtc } from "@agenda-core/core";
+import { hashIpAddress } from "@agenda-core/core/auth-server";
 import {
   createDbClient,
   loadRootEnvIfNeeded,
@@ -20,12 +21,14 @@ import { GET as getAvailabilityStream } from "../src/app/api/tenants/[slug]/avai
 import { POST as postBooking } from "../src/app/api/tenants/[slug]/bookings/route";
 import { getSubscriberCount } from "../src/lib/availability-events";
 import { closeWebDb } from "../src/lib/db";
+import { resolveRateLimitSalt } from "../src/lib/rate-limit";
 
 loadRootEnvIfNeeded();
 process.env.DB_POOL_MAX = "50";
 
 const TEST_TIMEZONE = "America/Mexico_City";
 const TEST_DATE = "2026-07-16";
+const TEST_CLIENT_IP = `test-sse-api-${randomUUID()}`;
 
 function tenantContext(slug: string) {
   return { params: Promise.resolve({ slug }) };
@@ -101,6 +104,11 @@ describe("Availability SSE integration (PostgreSQL app_user)", () => {
       await adminConn.pool.query("DELETE FROM tenants WHERE id = $1", [
         tenantId
       ]);
+      const ipHash = hashIpAddress(TEST_CLIENT_IP, resolveRateLimitSalt());
+      await adminConn.pool.query(
+        "DELETE FROM rate_limit_buckets WHERE bucket_key LIKE $1",
+        [`%:${ipHash}%`]
+      );
     } finally {
       await closeWebDb();
       await adminConn.pool.end();
@@ -150,7 +158,10 @@ describe("Availability SSE integration (PostgreSQL app_user)", () => {
     const bookingResponse = await postBooking(
       new Request(`http://localhost:3000/api/tenants/${tenantSlug}/bookings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": TEST_CLIENT_IP
+        },
         body: JSON.stringify({
           serviceId,
           resourceId,

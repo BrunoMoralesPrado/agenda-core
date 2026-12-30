@@ -12,7 +12,7 @@ import {
   type AvailabilityEvent
 } from "@agenda-core/api";
 import { localDateTimeToUtc } from "@agenda-core/core";
-import { hashPassword } from "@agenda-core/core/auth-server";
+import { hashIpAddress, hashPassword } from "@agenda-core/core/auth-server";
 import {
   createBooking,
   createDbClient,
@@ -52,6 +52,7 @@ import { GET as getPublicAvailability } from "../src/app/api/tenants/[slug]/avai
 import { ADMIN_SESSION_COOKIE_NAME } from "../src/lib/admin-auth";
 import { subscribeAvailabilityEvents } from "../src/lib/availability-events";
 import { closeWebDb } from "../src/lib/db";
+import { resolveRateLimitSalt } from "../src/lib/rate-limit";
 
 loadRootEnvIfNeeded();
 process.env.DB_POOL_MAX = "5";
@@ -62,6 +63,7 @@ const TEST_DATE = "2026-07-15";
 const TEST_WEEK_FROM = "2026-07-13";
 const TEST_WEEK_TO = "2026-07-19";
 const ADMIN_PASSWORD = "DemoAdminPassword2026!";
+const TEST_CLIENT_IP = `test-admin-api-${randomUUID()}`;
 
 interface AdminTenantFixture {
   id: string;
@@ -113,6 +115,7 @@ function buildJsonRequest(
   } = {}
 ): Request {
   const headers = new Headers();
+  headers.set("x-forwarded-for", TEST_CLIENT_IP);
   if (options.cookie) {
     headers.set("Cookie", options.cookie);
   }
@@ -304,6 +307,13 @@ describe("Admin HTTP API integration (PostgreSQL 16 + RLS)", () => {
         await adminConn.pool.query(
           "DELETE FROM tenants WHERE id = ANY($1::uuid[])",
           [createdTenantIds]
+        );
+      }
+      if (adminConn) {
+        const ipHash = hashIpAddress(TEST_CLIENT_IP, resolveRateLimitSalt());
+        await adminConn.pool.query(
+          "DELETE FROM rate_limit_buckets WHERE bucket_key LIKE $1",
+          [`%:${ipHash}%`]
         );
       }
     } finally {

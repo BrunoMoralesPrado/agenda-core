@@ -6,6 +6,7 @@ import {
   type AvailabilityEvent
 } from "@agenda-core/api";
 import { localDateTimeToUtc } from "@agenda-core/core";
+import { hashIpAddress } from "@agenda-core/core/auth-server";
 import {
   createDbClient,
   loadRootEnvIfNeeded,
@@ -23,6 +24,7 @@ import { GET as getAvailability } from "../src/app/api/tenants/[slug]/availabili
 import { POST as postBooking } from "../src/app/api/tenants/[slug]/bookings/route";
 import { subscribeAvailabilityEvents } from "../src/lib/availability-events";
 import { closeWebDb } from "../src/lib/db";
+import { resolveRateLimitSalt } from "../src/lib/rate-limit";
 
 loadRootEnvIfNeeded();
 process.env.DB_POOL_MAX = "5";
@@ -31,6 +33,7 @@ const TEST_TIMEZONE = "America/Mexico_City";
 // 2026-07-13 is Monday (dayOfWeek = 1); 2026-07-12 is Sunday (dayOfWeek = 0).
 const MONDAY_DATE = "2026-07-13";
 const SUNDAY_DATE = "2026-07-12";
+const TEST_CLIENT_IP = `test-group-sched-${randomUUID()}`;
 
 function tenantContext(slug: string) {
   return { params: Promise.resolve({ slug }) };
@@ -39,7 +42,10 @@ function tenantContext(slug: string) {
 function buildPostRequest(slug: string, body: unknown): Request {
   return new Request(`http://localhost:3000/api/tenants/${slug}/bookings`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-forwarded-for": TEST_CLIENT_IP
+    },
     body: JSON.stringify(body)
   });
 }
@@ -168,6 +174,11 @@ describe("Group bookings and working schedules HTTP API integration", () => {
           [createdTenantIds]
         );
       }
+      const ipHash = hashIpAddress(TEST_CLIENT_IP, resolveRateLimitSalt());
+      await adminConn.pool.query(
+        "DELETE FROM rate_limit_buckets WHERE bucket_key LIKE $1",
+        [`%:${ipHash}%`]
+      );
     } finally {
       await closeWebDb();
       await adminConn.pool.end();
