@@ -20,10 +20,18 @@ export function jsonNoStore<T>(data: T, status = 200): NextResponse<T> {
 export function apiErrorResponse(
   error: unknown
 ): NextResponse<ApiErrorResponse> {
-  const { status, body } = toApiError(error);
+  const { status, body, retryAfterSeconds } = toApiError(error);
+  const headers: Record<string, string> = {
+    ...NO_STORE_HEADERS
+  };
+
+  if (typeof retryAfterSeconds === "number") {
+    headers["Retry-After"] = String(retryAfterSeconds);
+  }
+
   return NextResponse.json(body, {
     status,
-    headers: NO_STORE_HEADERS
+    headers
   });
 }
 

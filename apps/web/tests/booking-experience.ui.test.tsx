@@ -13,11 +13,17 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor
+  waitFor,
+  within
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingExperience } from "../src/components/booking/BookingExperience";
+import {
+  ThemeProvider,
+  useTheme
+} from "../src/components/theme/ThemeProvider";
 
 const TENANT_ID = "11111111-1111-4111-8111-111111111111";
 const SERVICE_1_ID = "22222222-2222-4222-8222-222222222222";
@@ -147,16 +153,59 @@ beforeEach(() => {
   MockEventSource.instances = [];
   vi.stubGlobal("EventSource", MockEventSource);
   vi.stubGlobal("fetch", vi.fn());
+
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal(
+      this: HTMLDialogElement
+    ) {
+      this.setAttribute("open", "");
+    };
+  }
+
+  if (!HTMLDialogElement.prototype.close) {
+    HTMLDialogElement.prototype.close = function close(
+      this: HTMLDialogElement
+    ) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    };
+  }
 });
 
 afterEach(() => {
   cleanup();
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-color-mode");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("BookingExperience UI", () => {
-  it("renders business header, service radios (group disabled + Próximamente), initial slots, and no premature errors", () => {
+  it("renders business header, enabled individual & group service radios with mode badges, initial slots, and no premature errors", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+
+    const groupSlot: AvailableSlot = {
+      startAt: "2026-12-28T16:00:00.000Z",
+      endAt: "2026-12-28T16:50:00.000Z",
+      localStart: "10:00",
+      localEnd: "10:50",
+      remainingSpots: 4,
+      capacity: 12
+    };
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        tenantSlug: MOCK_CATALOG.tenant.slug,
+        date: INITIAL_DATE,
+        timezone: MOCK_CATALOG.tenant.timezone,
+        serviceId: SERVICE_GROUP_ID,
+        resourceId: RESOURCE_1_ID,
+        durationMinutes: 50,
+        slots: [groupSlot]
+      })
+    );
+
     renderExperience();
 
     expect(screen.getAllByText("Estudio Pulso Fitness").length).toBeGreaterThan(
@@ -172,8 +221,14 @@ describe("BookingExperience UI", () => {
 
     expect(individualRadio).toBeChecked();
     expect(individualRadio).toBeEnabled();
-    expect(groupRadio).toBeDisabled();
-    expect(screen.getByText("Próximamente")).toBeInTheDocument();
+    expect(groupRadio).toBeEnabled();
+    expect(screen.queryByText("Próximamente")).not.toBeInTheDocument();
+
+    // Verify mode badges on service options
+    const main = screen.getByRole("main");
+    expect(
+      within(main).getByText(/Clase grupal · hasta 12 lugares/i)
+    ).toBeInTheDocument();
 
     expect(screen.getByRole("button", { name: "10:00" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "11:00" })).toBeInTheDocument();
@@ -189,6 +244,14 @@ describe("BookingExperience UI", () => {
     expect(phoneInput).toHaveAttribute("aria-invalid", "false");
     expect(noteInput).toHaveAttribute("aria-invalid", "false");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Select group service and verify live remainingSpots / capacity
+    await user.click(groupRadio);
+    expect(groupRadio).toBeChecked();
+
+    await waitFor(() => {
+      expect(within(main).getByText(/4\/12|4 de 12|4 lugares/i)).toBeInTheDocument();
+    });
   });
 
   it("selects a slot, validates empty submit with focus and aria attributes, and clears error immediately on valid input", async () => {
@@ -408,7 +471,8 @@ describe("BookingExperience UI", () => {
     await screen.findByRole("heading", {
       name: "Tu reserva quedó registrada"
     });
-    expect(screen.getByText(/11:00 – 12:00/)).toBeInTheDocument();
+    const main = screen.getByRole("main");
+    expect(within(main).getByText(/11:00 – 12:00/)).toBeInTheDocument();
   });
 
   it("shows confirmation summary on 201 Created and resets cleanly on Hacer otra reserva", async () => {
@@ -462,12 +526,15 @@ describe("BookingExperience UI", () => {
     await screen.findByRole("heading", {
       name: "Tu reserva quedó registrada"
     });
-    expect(screen.getByText("55555555")).toBeInTheDocument();
-    expect(screen.getByText("Sesión Personalizada 1:1")).toBeInTheDocument();
-    expect(screen.getByText("Coach Valeria Demo")).toBeInTheDocument();
-    expect(screen.getByText(/Diego Demo/)).toBeInTheDocument();
-    expect(screen.getByText(/\+525500000204/)).toBeInTheDocument();
-    expect(screen.getByText("Evaluación inicial")).toBeInTheDocument();
+    const main = screen.getByRole("main");
+    expect(within(main).getByText("55555555")).toBeInTheDocument();
+    expect(
+      within(main).getByText("Sesión Personalizada 1:1")
+    ).toBeInTheDocument();
+    expect(within(main).getByText("Coach Valeria Demo")).toBeInTheDocument();
+    expect(within(main).getByText(/Diego Demo/)).toBeInTheDocument();
+    expect(within(main).getByText(/\+525500000204/)).toBeInTheDocument();
+    expect(within(main).getByText("Evaluación inicial")).toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Hacer otra reserva" })
@@ -571,5 +638,163 @@ describe("BookingExperience UI", () => {
 
     expect(countrySelect).toHaveValue("MX");
     expect(phoneInput).toHaveValue("5512340012");
+  });
+
+  it("navigates months in MonthCalendarPicker, selects a future date, and opens/closes the ¿Cómo reservar? help dialog", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        tenantSlug: MOCK_CATALOG.tenant.slug,
+        date: "2027-01-05",
+        timezone: MOCK_CATALOG.tenant.timezone,
+        serviceId: SERVICE_1_ID,
+        resourceId: RESOURCE_1_ID,
+        durationMinutes: 60,
+        slots: [
+          {
+            startAt: "2027-01-05T16:00:00.000Z",
+            endAt: "2027-01-05T17:00:00.000Z",
+            localStart: "10:00",
+            localEnd: "11:00"
+          }
+        ]
+      })
+    );
+
+    renderExperience();
+
+    // 1) MonthCalendarPicker: navigate from Diciembre 2026 -> Enero 2027 and pick Jan 5
+    expect(screen.getByText("Diciembre 2026")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mes siguiente" }));
+    expect(screen.getByText("Enero 2027")).toBeInTheDocument();
+
+    const jan5Button = document.querySelector<HTMLButtonElement>(
+      'button[data-iso-date="2027-01-05"]'
+    );
+    expect(jan5Button).not.toBeNull();
+    await user.click(jan5Button!);
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).includes("date=2027-01-05")
+        )
+      ).toBe(true);
+    });
+
+    // 2) Help dialog "? ¿Cómo reservar?"
+    const helpBtn = screen.getByRole("button", { name: /cómo reservar/i });
+    await user.click(helpBtn);
+
+    const openDialog = document.querySelector("dialog[open]");
+    expect(openDialog).not.toBeNull();
+    expect(
+      within(openDialog as HTMLElement).getByRole("heading", {
+        name: /Cómo apartar tu lugar/i
+      })
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(openDialog as HTMLElement).getByRole("button", {
+        name: /Entendido, volver a la agenda/i
+      })
+    );
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("ThemeProvider regression (HIGH #1): preserves applyTenantDefault('niebla-pizarra', 'dark') when localStorage is empty", async () => {
+    const store = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (index: number) => Array.from(store.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      }
+    };
+    vi.stubGlobal("localStorage", memoryStorage);
+
+    function TenantThemeConsumer() {
+      const { applyTenantDefault } = useTheme();
+      useEffect(() => {
+        applyTenantDefault("niebla-pizarra", "dark");
+      }, [applyTenantDefault]);
+      return <div>Tenant theme consumer</div>;
+    }
+
+    render(
+      <ThemeProvider>
+        <TenantThemeConsumer />
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute("data-theme")).toBe(
+        "niebla-pizarra"
+      );
+      expect(document.documentElement.getAttribute("data-color-mode")).toBe(
+        "dark"
+      );
+    });
+  });
+
+  it("portals ThemeSwitcher desktop region panel directly under document.body and outside <aside>", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(min-width: 640px)",
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn()
+      }))
+    );
+
+    renderExperience();
+
+    const aside = document.querySelector("aside");
+    expect(aside).not.toBeNull();
+
+    const themeTrigger = within(aside as HTMLElement).getByRole("button", {
+      name: /Tema visual:/i
+    });
+    await user.click(themeTrigger);
+
+    const panel = await screen.findByRole("region", {
+      name: "Selector de paleta y modo de luz"
+    });
+    expect(panel.parentElement).toBe(document.body);
+    expect((aside as HTMLElement).contains(panel)).toBe(false);
+  });
+
+  it("renders the legal footer ('Agenda operada con Agenda Core') inside <footer> outside <aside> and keeps the sticky aside wrapper without lg:overflow-y-auto", () => {
+    renderExperience();
+
+    const aside = document.querySelector("aside");
+    const footer = document.querySelector("footer");
+
+    expect(aside).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(footer).toHaveTextContent(/Agenda operada con\s+Agenda Core/i);
+    expect((aside as HTMLElement).contains(footer)).toBe(false);
+
+    const stickyWrapper = (aside as HTMLElement).firstElementChild;
+    expect(stickyWrapper).not.toBeNull();
+    expect(stickyWrapper).not.toHaveClass("lg:overflow-y-auto");
+    expect(
+      (aside as HTMLElement).querySelector(".lg\\:overflow-y-auto")
+    ).toBeNull();
   });
 });

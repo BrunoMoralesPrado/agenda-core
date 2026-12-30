@@ -1,13 +1,33 @@
 export {
   BookingConflictError,
   DEFAULT_BOOKING_CONFLICT_MESSAGE,
+  DEFAULT_RATE_LIMIT_EXCEEDED_MESSAGE,
   DomainError,
+  ForbiddenError,
   InvalidTimeSlotError,
+  RateLimitExceededError,
   ResourceNotFoundError,
   TenantContextMissingError,
+  UnauthorizedError,
 } from "./errors";
 
 export {
+  COLOR_MODES,
+  DEFAULT_COLOR_MODE,
+  DEFAULT_THEME_ID,
+  getThemeDefinition,
+  isColorMode,
+  isThemeId,
+  THEME_CATALOG,
+  THEME_IDS,
+  type ColorMode,
+  type ThemeDefinition,
+  type ThemeId,
+  type ThemeSwatches,
+} from "./themes";
+
+export {
+  ADMIN_USER_ROLES,
   BOOKING_STATUSES,
   OUTBOX_EVENT_STATUSES,
   OUTBOX_EVENT_TYPES,
@@ -18,6 +38,7 @@ export {
   WHATSAPP_DIRECTIONS,
   WHATSAPP_MESSAGE_STATUSES,
   WHATSAPP_REPLY_ACTIONS,
+  type AdminUserRole,
   type BookingStatus,
   type ExistingBookingInterval,
   type ExistingGroupOccupancy,

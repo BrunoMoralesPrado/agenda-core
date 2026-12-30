@@ -1,35 +1,41 @@
 import {
   BOOKING_STATUSES,
+  COLOR_MODES,
   isValidIsoDate,
   RESOURCE_KINDS,
   SERVICE_MODES,
   TENANT_NICHES,
+  THEME_IDS,
 } from "@agenda-core/core";
 import { z } from "zod";
 
-const E164_PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
+export const E164_PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
 const DATE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_TIME_HM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CLINICAL_DATA_PATTERN =
   /\b(diagn[oó]stic[oa]s?|expediente(?:\s+cl[ií]nico)?|historia\s+cl[ií]nica|receta(?:\s+m[eé]dica)?|padecimientos?|enfermedad(?:es)?|s[ií]ntomas?|medicamentos?|f[aá]rmacos?|tratamiento\s+m[eé]dico)\b/iu;
 
-const isoDateTimeSchema = z.string().datetime({
+export const isoDateTimeSchema = z.string().datetime({
   offset: true,
   message: "La fecha y hora deben enviarse en formato ISO 8601 con zona horaria.",
 });
 
-const calendarDateSchema = z
+export const calendarDateSchema = z
   .string()
   .regex(DATE_ISO_PATTERN, "Indica la fecha en formato YYYY-MM-DD.")
   .refine(isValidIsoDate, {
     message: "La fecha seleccionada no existe en el calendario.",
   });
 
-const localTimeHmSchema = z
+export const localTimeHmSchema = z
   .string()
   .regex(LOCAL_TIME_HM_PATTERN, "La hora local debe tener el formato HH:mm.");
 
 export const tenantNicheSchema = z.enum(TENANT_NICHES);
+
+export const themeIdSchema = z.enum(THEME_IDS);
+
+export const colorModeSchema = z.enum(COLOR_MODES);
 
 export const resourceKindSchema = z.enum(RESOURCE_KINDS);
 
@@ -90,25 +96,28 @@ export const availabilityQuerySchema = z.object({
   date: calendarDateSchema,
 });
 
-export const bookingResponseSchema = z
-  .object({
-    id: z.string().uuid(),
-    tenantId: z.string().uuid(),
-    resourceId: z.string().uuid(),
-    serviceId: z.string().uuid(),
-    mode: serviceModeSchema,
-    status: bookingStatusSchema,
-    startAt: isoDateTimeSchema,
-    endAt: isoDateTimeSchema,
-    customerName: z.string().trim().min(1),
-    customerPhone: z.string().trim().regex(E164_PHONE_PATTERN),
-    generalNote: z.string().max(160).nullable().optional(),
-    createdAt: isoDateTimeSchema,
-  })
-  .refine((booking) => Date.parse(booking.endAt) > Date.parse(booking.startAt), {
+export const bookingResponseObjectSchema = z.object({
+  id: z.string().uuid(),
+  tenantId: z.string().uuid(),
+  resourceId: z.string().uuid(),
+  serviceId: z.string().uuid(),
+  mode: serviceModeSchema,
+  status: bookingStatusSchema,
+  startAt: isoDateTimeSchema,
+  endAt: isoDateTimeSchema,
+  customerName: z.string().trim().min(1),
+  customerPhone: z.string().trim().regex(E164_PHONE_PATTERN),
+  generalNote: z.string().max(160).nullable().optional(),
+  createdAt: isoDateTimeSchema,
+});
+
+export const bookingResponseSchema = bookingResponseObjectSchema.refine(
+  (booking) => Date.parse(booking.endAt) > Date.parse(booking.startAt),
+  {
     message: "La hora de fin debe ser posterior a la hora de inicio.",
     path: ["endAt"],
-  });
+  },
+);
 
 export const availabilityEventTypeSchema = z.enum([
   "slot_occupied",
@@ -143,6 +152,8 @@ export const publicTenantSchema = z.object({
   name: z.string().trim().min(1),
   timezone: z.string().trim().min(1),
   niche: tenantNicheSchema,
+  themeId: themeIdSchema.optional(),
+  colorMode: colorModeSchema.optional(),
 });
 
 export const publicResourceSchema = z.object({

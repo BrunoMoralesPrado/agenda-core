@@ -59,6 +59,30 @@ export const WHATSAPP_MESSAGE_STATUSES = [
 ] as const;
 export type WhatsappMessageStatus = (typeof WHATSAPP_MESSAGE_STATUSES)[number];
 
+export const ADMIN_USER_ROLES = ["owner", "staff"] as const;
+export type AdminUserRole = (typeof ADMIN_USER_ROLES)[number];
+
+export const DB_THEME_IDS = [
+  "lino-salvia",
+  "niebla-pizarra",
+  "piedra-pino",
+  "arcilla-cacao",
+  "arena-olivo",
+  "marfil-marino",
+  "bruma-petroleo",
+  "papel-grafito"
+] as const;
+export type DbThemeId = (typeof DB_THEME_IDS)[number];
+
+export const DB_COLOR_MODES = ["light", "dark", "system"] as const;
+export type DbColorMode = (typeof DB_COLOR_MODES)[number];
+
+export const LEGAL_CONSENT_SCOPES = [
+  "account_registration",
+  "public_booking_whatsapp"
+] as const;
+export type LegalConsentScope = (typeof LEGAL_CONSENT_SCOPES)[number];
+
 export const tenants = pgTable(
   "tenants",
   {
@@ -67,12 +91,28 @@ export const tenants = pgTable(
     name: text("name").notNull(),
     timezone: text("timezone").notNull().default("America/Mexico_City"),
     niche: text("niche").$type<TenantNiche>().notNull(),
+    themeId: text("theme_id")
+      .$type<DbThemeId>()
+      .notNull()
+      .default("lino-salvia"),
+    colorMode: text("color_mode")
+      .$type<DbColorMode>()
+      .notNull()
+      .default("light"),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .defaultNow()
       .notNull()
   },
   (t) => [
-    check("tenants_niche_check", sql`${t.niche} IN ('fitness', 'clinic')`)
+    check("tenants_niche_check", sql`${t.niche} IN ('fitness', 'clinic')`),
+    check(
+      "tenants_theme_id_check",
+      sql`${t.themeId} IN ('lino-salvia', 'niebla-pizarra', 'piedra-pino', 'arcilla-cacao', 'arena-olivo', 'marfil-marino', 'bruma-petroleo', 'papel-grafito')`
+    ),
+    check(
+      "tenants_color_mode_check",
+      sql`${t.colorMode} IN ('light', 'dark', 'system')`
+    )
   ]
 );
 
@@ -428,6 +468,121 @@ export const whatsappMessages = pgTable(
   ]
 );
 
+export const tenantUsers = pgTable(
+  "tenant_users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    displayName: text("display_name").notNull(),
+    role: text("role").$type<AdminUserRole>().notNull().default("owner"),
+    passwordHash: text("password_hash").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    unique("tenant_users_tenant_id_id_unique").on(t.tenantId, t.id),
+    unique("tenant_users_tenant_id_email_unique").on(t.tenantId, t.email),
+    check("tenant_users_role_check", sql`${t.role} IN ('owner', 'staff')`),
+    check(
+      "tenant_users_email_normalized_check",
+      sql`${t.email} = lower(btrim(${t.email})) AND length(${t.email}) >= 5`
+    )
+  ]
+);
+
+export const adminSessions = pgTable(
+  "admin_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", {
+      withTimezone: true,
+      mode: "date"
+    }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    foreignKey({
+      name: "admin_sessions_tenant_user_fk",
+      columns: [t.tenantId, t.userId],
+      foreignColumns: [tenantUsers.tenantId, tenantUsers.id]
+    }).onDelete("cascade"),
+    index("admin_sessions_tenant_user_idx").on(t.tenantId, t.userId),
+    index("admin_sessions_active_token_hash_idx")
+      .on(t.tokenHash)
+      .where(sql`${t.revokedAt} IS NULL`)
+  ]
+);
+
+export const legalConsents = pgTable(
+  "legal_consents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: uuid("user_id"),
+    consentScope: text("consent_scope").$type<LegalConsentScope>().notNull(),
+    legalVersion: text("legal_version").notNull(),
+    termsAcceptedAt: timestamp("terms_accepted_at", {
+      withTimezone: true,
+      mode: "date"
+    }).notNull(),
+    privacyAcceptedAt: timestamp("privacy_accepted_at", {
+      withTimezone: true,
+      mode: "date"
+    }).notNull(),
+    ipHash: text("ip_hash"),
+    userAgentPreview: text("user_agent_preview"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .defaultNow()
+      .notNull()
+  },
+  (t) => [
+    foreignKey({
+      name: "legal_consents_tenant_user_fk",
+      columns: [t.tenantId, t.userId],
+      foreignColumns: [tenantUsers.tenantId, tenantUsers.id]
+    }).onDelete("set null"),
+    index("legal_consents_tenant_created_at_idx").on(t.tenantId, t.createdAt),
+    check(
+      "legal_consents_scope_check",
+      sql`${t.consentScope} IN ('account_registration', 'public_booking_whatsapp')`
+    )
+  ]
+);
+
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    bucketKey: text("bucket_key").primaryKey(),
+    hitCount: integer("hit_count").notNull().default(1),
+    windowStartedAt: timestamp("window_started_at", {
+      withTimezone: true,
+      mode: "date"
+    })
+      .defaultNow()
+      .notNull(),
+    expiresAt: timestamp("expires_at", {
+      withTimezone: true,
+      mode: "date"
+    }).notNull()
+  },
+  (t) => [check("rate_limit_buckets_hit_count_check", sql`${t.hitCount} >= 0`)]
+);
+
 export type Tenant = typeof tenants.$inferSelect;
 export type NewTenant = typeof tenants.$inferInsert;
 
@@ -461,3 +616,15 @@ export type WhatsappMessage = typeof whatsappMessages.$inferSelect;
 export type NewWhatsappMessage = typeof whatsappMessages.$inferInsert;
 export type WhatsAppMessage = WhatsappMessage;
 export type NewWhatsAppMessage = NewWhatsappMessage;
+
+export type TenantUser = typeof tenantUsers.$inferSelect;
+export type NewTenantUser = typeof tenantUsers.$inferInsert;
+
+export type AdminSession = typeof adminSessions.$inferSelect;
+export type NewAdminSession = typeof adminSessions.$inferInsert;
+
+export type LegalConsent = typeof legalConsents.$inferSelect;
+export type NewLegalConsent = typeof legalConsents.$inferInsert;
+
+export type RateLimitBucket = typeof rateLimitBuckets.$inferSelect;
+export type NewRateLimitBucket = typeof rateLimitBuckets.$inferInsert;

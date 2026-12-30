@@ -17,6 +17,8 @@ import {
   services,
   tenants,
   type Booking,
+  type DbColorMode,
+  type DbThemeId,
   type NewOutboxEvent
 } from "../schema";
 import { isDbTransaction, isValidUuid, withTenant } from "../tenant";
@@ -93,6 +95,8 @@ export interface PublicTenant {
   readonly name: string;
   readonly timezone: string;
   readonly niche: TenantNiche;
+  readonly themeId: DbThemeId;
+  readonly colorMode: DbColorMode;
 }
 
 function assertValidTenantUuid(tenantId: string): string {
@@ -702,7 +706,9 @@ export async function getPublicTenantBySlug(
       slug: tenants.slug,
       name: tenants.name,
       timezone: tenants.timezone,
-      niche: tenants.niche
+      niche: tenants.niche,
+      themeId: tenants.themeId,
+      colorMode: tenants.colorMode
     })
     .from(tenants)
     .where(eq(tenants.slug, normalizedSlug))
@@ -720,7 +726,9 @@ export async function listPublicTenants(
       slug: tenants.slug,
       name: tenants.name,
       timezone: tenants.timezone,
-      niche: tenants.niche
+      niche: tenants.niche,
+      themeId: tenants.themeId,
+      colorMode: tenants.colorMode
     })
     .from(tenants)
     .orderBy(asc(tenants.slug));

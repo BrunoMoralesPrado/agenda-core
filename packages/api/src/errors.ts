@@ -1,4 +1,4 @@
-import { DomainError } from "@agenda-core/core";
+import { DomainError, RateLimitExceededError } from "@agenda-core/core";
 import { ZodError } from "zod";
 import type { ApiErrorResponse } from "./schemas/booking";
 
@@ -10,6 +10,7 @@ export interface ValidationIssueDetail {
 export interface ApiErrorResult {
   readonly status: number;
   readonly body: ApiErrorResponse;
+  readonly retryAfterSeconds?: number;
 }
 
 const SAFE_INTERNAL_ERROR_MESSAGE =
@@ -23,6 +24,17 @@ const VALIDATION_ERROR_MESSAGE =
  * safe HTTP status codes and structured JSON payloads without leaking internals.
  */
 export function toApiError(error: unknown): ApiErrorResult {
+  if (error instanceof RateLimitExceededError) {
+    return {
+      status: error.httpStatus,
+      retryAfterSeconds: error.retryAfterSeconds,
+      body: {
+        code: error.code,
+        message: error.message,
+      },
+    };
+  }
+
   if (error instanceof DomainError) {
     return {
       status: error.httpStatus,

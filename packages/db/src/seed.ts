@@ -1,3 +1,4 @@
+import { randomBytes, scryptSync } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
@@ -10,15 +11,34 @@ import {
   resources,
   services,
   tenants,
+  tenantUsers,
   workingSchedules
 } from "./schema";
 import { withTenant } from "./tenant";
 
 const currentFile = fileURLToPath(import.meta.url);
+const SEED_SCRYPT_N = 16384;
+const SEED_SCRYPT_R = 8;
+const SEED_SCRYPT_P = 1;
+const SEED_SCRYPT_KEYLEN = 64;
+const SEED_SCRYPT_MAXMEM = 130 * 1024 * 1024;
+
+function hashSeedPassword(plainPassword: string): string {
+  const salt = randomBytes(16);
+  const derivedKey = scryptSync(plainPassword, salt, SEED_SCRYPT_KEYLEN, {
+    N: SEED_SCRYPT_N,
+    r: SEED_SCRYPT_R,
+    p: SEED_SCRYPT_P,
+    maxmem: SEED_SCRYPT_MAXMEM
+  });
+  return `scrypt$${SEED_SCRYPT_N}$${SEED_SCRYPT_R}$${SEED_SCRYPT_P}$${salt.toString("hex")}$${derivedKey.toString("hex")}`;
+}
 
 export async function seedDatabase(connectionString?: string): Promise<void> {
   const url = connectionString ?? requireDatabaseMigrationUrl();
   const { db, pool } = createDbClient(url, { max: 2 });
+  const demoAdminPassword =
+    process.env.DEMO_ADMIN_PASSWORD?.trim() || "DemoAgenda2026!";
 
   try {
     const [fitnessTenant] = await db
@@ -28,14 +48,18 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
         slug: "estudio-pulso-fitness",
         name: "Estudio Pulso Fitness",
         timezone: "America/Mexico_City",
-        niche: "fitness"
+        niche: "fitness",
+        themeId: "lino-salvia",
+        colorMode: "light"
       })
       .onConflictDoUpdate({
         target: tenants.slug,
         set: {
           name: "Estudio Pulso Fitness",
           timezone: "America/Mexico_City",
-          niche: "fitness"
+          niche: "fitness",
+          themeId: "lino-salvia",
+          colorMode: "light"
         }
       })
       .returning({ id: tenants.id });
@@ -47,14 +71,18 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
         slug: "consultorio-norte-demo",
         name: "Consultorio Norte Demo",
         timezone: "America/Mexico_City",
-        niche: "clinic"
+        niche: "clinic",
+        themeId: "niebla-pizarra",
+        colorMode: "light"
       })
       .onConflictDoUpdate({
         target: tenants.slug,
         set: {
           name: "Consultorio Norte Demo",
           timezone: "America/Mexico_City",
-          niche: "clinic"
+          niche: "clinic",
+          themeId: "niebla-pizarra",
+          colorMode: "light"
         }
       })
       .returning({ id: tenants.id });
@@ -149,6 +177,21 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
         isVerified: false,
         dailyQuotaLimit: 100
       });
+
+      await tx
+        .insert(tenantUsers)
+        .values({
+          id: "10000000-0000-4000-8000-000000000401",
+          tenantId: fitnessTenant.id,
+          email: "admin@estudio-pulso-demo.example",
+          displayName: "Administración Pulso Demo",
+          role: "owner",
+          passwordHash: hashSeedPassword(demoAdminPassword),
+          isActive: true
+        })
+        .onConflictDoNothing({
+          target: [tenantUsers.tenantId, tenantUsers.email]
+        });
 
       await tx
         .insert(bookings)
@@ -262,6 +305,21 @@ export async function seedDatabase(connectionString?: string): Promise<void> {
         isVerified: false,
         dailyQuotaLimit: 100
       });
+
+      await tx
+        .insert(tenantUsers)
+        .values({
+          id: "20000000-0000-4000-8000-000000000401",
+          tenantId: clinicTenant.id,
+          email: "admin@consultorio-norte-demo.example",
+          displayName: "Administración Norte Demo",
+          role: "owner",
+          passwordHash: hashSeedPassword(demoAdminPassword),
+          isActive: true
+        })
+        .onConflictDoNothing({
+          target: [tenantUsers.tenantId, tenantUsers.email]
+        });
 
       await tx
         .insert(bookings)

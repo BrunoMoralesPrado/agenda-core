@@ -25,14 +25,26 @@ import {
   parseJsonBody,
   type TenantRouteContext
 } from "../../../../../lib/http";
+import {
+  enforceRateLimit,
+  resolveRateLimitMax
+} from "../../../../../lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MS_PER_MINUTE = 60_000;
+const PUBLIC_BOOKING_RATE_LIMIT_WINDOW_SECONDS = 600;
 
 export async function POST(request: Request, context: TenantRouteContext) {
   try {
+    await enforceRateLimit({
+      request,
+      scope: "public-booking",
+      maxHits: resolveRateLimitMax("RATE_LIMIT_BOOKINGS_MAX", 120),
+      windowSeconds: PUBLIC_BOOKING_RATE_LIMIT_WINDOW_SECONDS
+    });
+
     const rawBody = await parseJsonBody(request);
     const input = createBookingInputSchema.parse(rawBody);
 
