@@ -495,6 +495,7 @@ export function AdminDashboard({
           >
             <AgendaPanel
               tenantSlug={tenant.slug}
+              tenantName={tenant.name}
               timezone={tenant.timezone}
               todayIso={todayIso}
               initialFrom={initialFrom}

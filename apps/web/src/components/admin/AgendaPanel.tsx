@@ -52,6 +52,7 @@ import {
 
 export interface AgendaPanelProps {
   readonly tenantSlug: string;
+  readonly tenantName?: string;
   readonly timezone: string;
   readonly todayIso: string;
   readonly initialFrom: string;
@@ -98,6 +99,7 @@ function extractUpdatedBookingStatus(
 
 export function AgendaPanel({
   tenantSlug,
+  tenantName,
   timezone,
   todayIso,
   initialFrom,
@@ -1070,6 +1072,7 @@ export function AgendaPanel({
       {/* Bloque 3 — Panel contextual derecho de detalle y registro rápido */}
       <BookingInspectorPanel
         tenantSlug={tenantSlug}
+        tenantName={tenantName}
         timezone={timezone}
         todayIso={todayIso}
         anchorDate={anchorDate}

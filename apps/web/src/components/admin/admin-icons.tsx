@@ -166,6 +166,14 @@ export function PhoneIcon({ size = 18, ...props }: BookingIconProps) {
   );
 }
 
+export function MessageCircleIcon({ size = 18, ...props }: BookingIconProps) {
+  return (
+    <svg {...baseAdminIconProps(size, props)} aria-hidden="true">
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22l5.9-2z" />
+    </svg>
+  );
+}
+
 export function UsersGroupIcon({ size = 18, ...props }: BookingIconProps) {
   return (
     <svg {...baseAdminIconProps(size, props)}>

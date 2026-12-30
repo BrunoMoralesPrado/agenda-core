@@ -61,6 +61,7 @@ import {
   ClockIcon,
   CloseIcon,
   CopyIcon,
+  MessageCircleIcon,
   PhoneIcon,
   PlusIcon,
   UserIcon,
@@ -78,6 +79,7 @@ export interface ManualBookingDraftSeed {
 
 export interface BookingInspectorPanelProps {
   readonly tenantSlug: string;
+  readonly tenantName?: string;
   readonly timezone: string;
   readonly todayIso: string;
   readonly anchorDate: string;
@@ -96,6 +98,17 @@ export interface BookingInspectorPanelProps {
   readonly onConfirmBooking: (booking: AdminBookingItem) => Promise<void>;
   readonly onCancelBooking: (booking: AdminBookingItem) => Promise<void>;
   readonly onAnnounce: (message: string) => void;
+}
+
+export function buildWhatsAppDirectUrl(
+  phoneE164: string,
+  message: string
+): string | null {
+  const digits = phoneE164.replace(/\D/g, "");
+  if (digits.length < 8) {
+    return null;
+  }
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
 type ManualFieldName =
@@ -130,6 +143,7 @@ function isPointerOutsideDialog(
 
 export function BookingInspectorPanel({
   tenantSlug,
+  tenantName,
   timezone,
   todayIso,
   anchorDate,
@@ -736,6 +750,29 @@ export function BookingInspectorPanel({
         selectedBooking.status === "pending" ||
         selectedBooking.status === "confirmed";
 
+      const trimmedTenantName = tenantName?.trim();
+      const businessLabel =
+        trimmedTenantName && trimmedTenantName.length > 0
+          ? trimmedTenantName
+          : tenantSlug;
+      const formattedDate = formatLocalDateLabel(
+        selectedBooking.localDate,
+        timezone
+      ).toLowerCase();
+
+      const whatsAppMessage =
+        selectedBooking.status === "pending"
+          ? `Hola ${selectedBooking.customerName}, te escribimos de ${businessLabel} para confirmar tu cita de ${selectedBooking.serviceName} el ${formattedDate} a las ${selectedBooking.localStart}. ¿Nos confirmas tu asistencia?`
+          : `Hola ${selectedBooking.customerName}, te recordamos tu cita de ${selectedBooking.serviceName} en ${businessLabel} el ${formattedDate} a las ${selectedBooking.localStart}. ¡Te esperamos!`;
+
+      const whatsAppUrl =
+        selectedBooking.status !== "cancelled"
+          ? buildWhatsAppDirectUrl(
+              selectedBooking.customerPhone,
+              whatsAppMessage
+            )
+          : null;
+
       return (
         <div className="flex flex-col gap-4">
           {createdBanner ? (
@@ -794,22 +831,37 @@ export function BookingInspectorPanel({
               <dt className="text-[0.8125rem] font-medium text-muted">
                 Teléfono de contacto
               </dt>
-              <dd className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                <a
-                  href={`tel:${selectedBooking.customerPhone}`}
-                  className="tabular-nums inline-flex items-center gap-1.5 font-semibold text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent"
-                >
-                  <PhoneIcon size={15} />
-                  <span>{selectedBooking.customerPhone}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPhone(selectedBooking.customerPhone)}
-                  className="ui-press inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-strong bg-surface px-2.5 py-1 text-[0.8125rem] font-medium text-primary hover:bg-subtle"
-                >
-                  <CopyIcon size={14} />
-                  <span>{copiedPhone ? "Copiado" : "Copiar"}</span>
-                </button>
+              <dd className="mt-1.5 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <a
+                    href={`tel:${selectedBooking.customerPhone}`}
+                    className="tabular-nums inline-flex items-center gap-1.5 font-semibold text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent"
+                  >
+                    <PhoneIcon size={15} />
+                    <span>{selectedBooking.customerPhone}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPhone(selectedBooking.customerPhone)}
+                    className="ui-press inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-strong bg-surface px-2.5 py-1 text-[0.8125rem] font-medium text-primary hover:bg-subtle"
+                  >
+                    <CopyIcon size={14} />
+                    <span>{copiedPhone ? "Copiado" : "Copiar"}</span>
+                  </button>
+                </div>
+
+                {whatsAppUrl !== null &&
+                selectedBooking.status !== "cancelled" ? (
+                  <a
+                    href={whatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ui-press touch-target inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-accent bg-accent-soft px-3.5 py-2 text-[0.875rem] font-semibold text-accent hover:bg-accent hover:text-accent-contrast"
+                  >
+                    <MessageCircleIcon size={16} className="shrink-0" />
+                    <span>Enviar WhatsApp</span>
+                  </a>
+                ) : null}
               </dd>
             </div>
 
