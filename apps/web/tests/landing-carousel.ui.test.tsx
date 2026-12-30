@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 describe("BusinessShowcaseCarousel UI", () => {
-  it("renders 5 multi-palette cards with distinct data-theme attributes, supports quick niche tab switching, and toggles Pausar/Reanudar", async () => {
+  it("renders 5 canonical multi-palette cards and 10 accessible clones, keeps Pilates active on click, avoids glued badge text on Indoor Cycling, and toggles Pausar/Reanudar", async () => {
     const user = userEvent.setup();
 
     render(
@@ -57,12 +57,14 @@ describe("BusinessShowcaseCarousel UI", () => {
       </ThemeProvider>
     );
 
-    const cards = Array.from(
-      document.querySelectorAll<HTMLElement>("article[data-theme]")
+    const canonicalCards = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'article[data-carousel-slide="canonical"][data-theme]'
+      )
     );
-    expect(cards).toHaveLength(5);
+    expect(canonicalCards).toHaveLength(5);
 
-    const themes = cards.map((card) => card.getAttribute("data-theme"));
+    const themes = canonicalCards.map((card) => card.getAttribute("data-theme"));
     expect(themes).toEqual([
       "piedra-pino",
       "niebla-pizarra",
@@ -71,23 +73,53 @@ describe("BusinessShowcaseCarousel UI", () => {
       "arena-olivo"
     ]);
 
-    // Quick switching via niche tabs
+    // 10 clones (5 before + 5 after) hidden from assistive tech and keyboard focus
+    const cloneCards = Array.from(
+      document.querySelectorAll<HTMLElement>('article[data-clone="true"]')
+    );
+    expect(cloneCards).toHaveLength(10);
+    for (const clone of cloneCards) {
+      expect(clone).toHaveAttribute("aria-hidden", "true");
+      const cloneLinks = Array.from(clone.querySelectorAll("a"));
+      expect(cloneLinks.length).toBeGreaterThan(0);
+      for (const link of cloneLinks) {
+        expect(link).toHaveAttribute("tabindex", "-1");
+      }
+    }
+
+    // "Indoor Cycling" title must not contain "Cupo en vivo" glued or "..."
+    const indoorCyclingCard = canonicalCards.find(
+      (card) => card.getAttribute("data-theme") === "lino-salvia"
+    );
+    expect(indoorCyclingCard).toBeDefined();
+    const indoorHeading = within(indoorCyclingCard!).getByRole("heading", {
+      name: /Indoor Cycling/i
+    });
+    expect(indoorHeading.textContent?.trim()).toBe("Indoor Cycling");
+    expect(indoorHeading.textContent).not.toContain("Cupo en vivo");
+    expect(indoorHeading.textContent).not.toContain("...");
+
+    // Quick switching via niche tabs including last tab "Pilates"
     const tabsGroup = screen.getByRole("group", {
       name: "Elegir rubro del carrusel"
     });
     const fitnessTab = within(tabsGroup).getByRole("button", {
       name: "Fitness"
     });
-    const salonTab = within(tabsGroup).getByRole("button", {
-      name: "Salón"
+    const grupalesTab = within(tabsGroup).getByRole("button", {
+      name: "Grupales"
+    });
+    const pilatesTab = within(tabsGroup).getByRole("button", {
+      name: "Pilates"
     });
 
     expect(fitnessTab).toHaveAttribute("aria-pressed", "true");
-    expect(salonTab).toHaveAttribute("aria-pressed", "false");
+    expect(pilatesTab).toHaveAttribute("aria-pressed", "false");
 
-    await user.click(salonTab);
+    await user.click(pilatesTab);
 
-    expect(salonTab).toHaveAttribute("aria-pressed", "true");
+    expect(pilatesTab).toHaveAttribute("aria-pressed", "true");
+    expect(grupalesTab).toHaveAttribute("aria-pressed", "false");
     expect(fitnessTab).toHaveAttribute("aria-pressed", "false");
 
     // Explicit Pausar / Reanudar toggle

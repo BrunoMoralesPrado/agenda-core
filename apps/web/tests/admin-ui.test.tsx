@@ -461,11 +461,25 @@ describe("Admin UI components", () => {
 
       await user.click(screen.getByRole("button", { name: "Día" }));
 
-      // 2. Open booking detail and confirm + cancel via native <dialog>
+      // 2. Open booking detail and verify WhatsApp direct link, then confirm + cancel via native <dialog>
       const bookingButtons = screen.getAllByRole("button", {
         name: /Carlos Demo/i
       });
       await user.click(bookingButtons[0]!);
+
+      const whatsappLinks = screen.getAllByRole("link", {
+        name: /Enviar WhatsApp/i
+      });
+      expect(whatsappLinks.length).toBeGreaterThan(0);
+      const whatsappLink = whatsappLinks[0] as HTMLAnchorElement;
+      const waHref = whatsappLink.getAttribute("href") ?? "";
+      expect(waHref).toMatch(/^https:\/\/wa\.me\/525500001234\?text=/);
+      expect(whatsappLink).toHaveAttribute("target", "_blank");
+      expect(whatsappLink).toHaveAttribute("rel", "noopener noreferrer");
+      const decodedWaMessage = decodeURIComponent(waHref.split("?text=")[1] ?? "");
+      expect(decodedWaMessage).toContain("Carlos Demo");
+      expect(decodedWaMessage).toContain("Entrenamiento 1 a 1");
+      expect(decodedWaMessage).toContain("10:00");
 
       const confirmBtn = screen.getAllByRole("button", { name: /^Confirmar$/i })[0]!;
       await user.click(confirmBtn);

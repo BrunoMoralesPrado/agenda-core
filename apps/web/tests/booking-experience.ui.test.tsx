@@ -779,7 +779,7 @@ describe("BookingExperience UI", () => {
     expect((aside as HTMLElement).contains(panel)).toBe(false);
   });
 
-  it("renders the legal footer ('Agenda operada con Agenda Core') inside <footer> outside <aside>", () => {
+  it("renders the legal footer ('Agenda operada con Agenda Core') inside <footer> outside <aside> and keeps the sticky aside wrapper without lg:overflow-y-auto", () => {
     renderExperience();
 
     const aside = document.querySelector("aside");
@@ -789,5 +789,12 @@ describe("BookingExperience UI", () => {
     expect(footer).not.toBeNull();
     expect(footer).toHaveTextContent(/Agenda operada con\s+Agenda Core/i);
     expect((aside as HTMLElement).contains(footer)).toBe(false);
+
+    const stickyWrapper = (aside as HTMLElement).firstElementChild;
+    expect(stickyWrapper).not.toBeNull();
+    expect(stickyWrapper).not.toHaveClass("lg:overflow-y-auto");
+    expect(
+      (aside as HTMLElement).querySelector(".lg\\:overflow-y-auto")
+    ).toBeNull();
   });
 });
