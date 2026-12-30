@@ -1,15 +1,94 @@
 "use client";
 
+import { THEME_CATALOG, getThemeDefinition } from "@agenda-core/core";
 import Link from "next/link";
 import { useState } from "react";
+import { useTheme } from "@/components/theme/ThemeProvider";
+
+function SunMiniIcon() {
+  return (
+    <svg
+      width={15}
+      height={15}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2.25" />
+      <path d="M12 19.25v2.25" />
+      <path d="M4.93 4.93l1.6 1.6" />
+      <path d="M17.47 17.47l1.6 1.6" />
+      <path d="M2.5 12h2.25" />
+      <path d="M19.25 12h2.25" />
+      <path d="M4.93 19.07l1.6-1.6" />
+      <path d="M17.47 6.53l1.6-1.6" />
+    </svg>
+  );
+}
+
+function MoonMiniIcon() {
+  return (
+    <svg
+      width={15}
+      height={15}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />
+    </svg>
+  );
+}
 
 export function HeroAgendaPreview() {
   const [isSlotReserved, setIsSlotReserved] = useState(false);
+  const { themeId, colorMode, resolvedColorMode, setThemeId, setColorMode } =
+    useTheme();
+
+  const activeTheme = getThemeDefinition(themeId);
+  const isDark = resolvedColorMode === "dark";
+  const registerHref = `/registro?theme=${encodeURIComponent(themeId)}&mode=${encodeURIComponent(colorMode)}`;
+
+  const handleToggleLightDark = () => {
+    setColorMode(isDark ? "light" : "dark");
+  };
 
   return (
-    <div className="relative mx-auto w-full max-w-[31rem]">
-      {/* Cuaderno físico moderno con lomo izquierdo y listón marcapáginas */}
-      <div className="relative flex overflow-hidden rounded-2xl border border-subtle bg-surface">
+    <div className="relative mx-auto w-full max-w-[32rem]">
+      {/* Micro-insignias flotantes discretas sin cubrir contenido en móvil ni escritorio */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <span className="ui-float-gentle surface-elevated inline-flex items-center gap-2 rounded-full border border-subtle bg-surface px-3 py-1.5 text-[0.75rem] font-medium text-primary">
+          <span
+            className="live-dot-pulse h-2 w-2 rounded-full bg-state-success"
+            aria-hidden="true"
+          />
+          <span>Confirmación por WhatsApp</span>
+        </span>
+        <span
+          className="ui-float-gentle surface-elevated inline-flex items-center gap-2 rounded-full border border-subtle bg-surface px-3 py-1.5 text-[0.75rem] font-medium text-primary"
+          style={{ animationDelay: "1.4s" }}
+        >
+          <span
+            className="h-2 w-2 rounded-full bg-marker"
+            aria-hidden="true"
+          />
+          <span>Cero citas encimadas</span>
+        </span>
+      </div>
+
+      {/* Cuaderno físico moderno elevado con lomo izquierdo y listón marcapáginas */}
+      <div className="surface-elevated relative flex overflow-hidden rounded-2xl border border-subtle bg-surface">
         {/* Lomo encuadernado */}
         <div
           aria-hidden="true"
@@ -176,6 +255,94 @@ export function HeroAgendaPreview() {
               Abrir agenda real de prueba
             </Link>
           </div>
+        </div>
+      </div>
+
+      {/* Barra en vivo de las 8 paletas + toggle Claro/Oscuro */}
+      <div className="surface-elevated mt-3.5 rounded-2xl border border-subtle bg-surface px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[0.8125rem] font-semibold text-primary">
+              Prueba las 8 paletas en vivo
+            </p>
+            <p className="text-[0.75rem] text-muted">
+              Estilo activo:{" "}
+              <span className="font-medium text-primary">
+                {activeTheme.name}
+              </span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleLightDark}
+            aria-pressed={isDark}
+            aria-label={
+              isDark ? "Cambiar a modo claro" : "Cambiar a modo oscuro"
+            }
+            className="ui-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-subtle bg-canvas px-3 py-1.5 text-[0.8125rem] font-medium text-primary hover:border-strong"
+          >
+            <span className="text-muted">
+              {isDark ? <SunMiniIcon /> : <MoonMiniIcon />}
+            </span>
+            <span>{isDark ? "Claro" : "Oscuro"}</span>
+          </button>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Selector rápido de paletas de color"
+          className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-8"
+        >
+          {THEME_CATALOG.map((theme) => {
+            const isSelected = theme.id === themeId;
+            const swatches = isDark ? theme.darkSwatches : theme.lightSwatches;
+            return (
+              <button
+                key={theme.id}
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`Aplicar paleta ${theme.name}`}
+                title={theme.name}
+                onClick={() => setThemeId(theme.id)}
+                className={`ui-press inline-flex min-h-[44px] items-center justify-center rounded-xl border p-1.5 ${
+                  isSelected
+                    ? "border-accent bg-accent-soft ring-2 ring-accent/40"
+                    : "border-subtle bg-canvas hover:border-strong"
+                }`}
+              >
+                <span
+                  className="inline-flex h-5 w-full max-w-[2.4rem] overflow-hidden rounded-md border border-strong/30"
+                  aria-hidden="true"
+                >
+                  <span
+                    className="h-full w-1/3"
+                    style={{ backgroundColor: swatches.spine }}
+                  />
+                  <span
+                    className="h-full w-1/3"
+                    style={{ backgroundColor: swatches.accent }}
+                  />
+                  <span
+                    className="h-full w-1/3"
+                    style={{ backgroundColor: swatches.marker }}
+                  />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-subtle pt-2.5 text-[0.8125rem]">
+          <span className="text-muted">
+            Tu agenda hereda este estilo desde el primer minuto.
+          </span>
+          <Link
+            href={registerHref}
+            className="shrink-0 font-semibold text-accent underline decoration-accent/45 underline-offset-4 hover:decoration-accent"
+          >
+            Crear cuenta con este estilo
+          </Link>
         </div>
       </div>
     </div>

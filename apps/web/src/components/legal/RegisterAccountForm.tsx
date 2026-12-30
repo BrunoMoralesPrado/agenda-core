@@ -6,16 +6,16 @@ import {
   RESERVED_TENANT_SLUGS
 } from "@agenda-core/api";
 import {
-  DEFAULT_COLOR_MODE,
-  DEFAULT_THEME_ID,
   DEFAULT_TIMEZONE,
   THEME_CATALOG,
+  type ColorMode,
   type TenantNiche,
   type ThemeId
 } from "@agenda-core/core";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -23,6 +23,7 @@ import {
   type FormEvent
 } from "react";
 import { getSimplifiedPrivacyNotice } from "../../lib/legal";
+import { useTheme } from "../theme/ThemeProvider";
 
 type RegisterFieldName =
   | "businessName"
@@ -180,22 +181,76 @@ function validateRegisterValues(values: {
   return errors;
 }
 
-export function RegisterAccountForm() {
+export interface RegisterAccountFormProps {
+  readonly initialThemeId?: ThemeId;
+  readonly initialColorMode?: ColorMode;
+  readonly initialNiche?: TenantNiche;
+}
+
+export function RegisterAccountForm({
+  initialThemeId,
+  initialColorMode,
+  initialNiche
+}: RegisterAccountFormProps = {}) {
   const router = useRouter();
+  const globalTheme = useTheme();
   const simplifiedPrivacy = getSimplifiedPrivacyNotice();
 
   const [businessName, setBusinessName] = useState<string>("");
   const [slug, setSlug] = useState<string>("");
   const [isSlugManuallyEdited, setIsSlugManuallyEdited] =
     useState<boolean>(false);
-  const [niche, setNiche] = useState<TenantNiche>("fitness");
+  const [niche, setNiche] = useState<TenantNiche>(initialNiche ?? "fitness");
   const [displayName, setDisplayName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
-  const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME_ID);
+  const [themeId, setThemeId] = useState<ThemeId>(
+    initialThemeId ?? globalTheme.themeId
+  );
+  const [colorMode, setColorMode] = useState<ColorMode>(
+    initialColorMode ?? globalTheme.colorMode
+  );
   const [acceptTerms, setAcceptTerms] = useState<boolean>(false);
   const [acceptPrivacy, setAcceptPrivacy] = useState<boolean>(false);
+  const didApplyInitialFromUrlRef = useRef<boolean>(false);
+  const pendingInitialThemeRef = useRef<ThemeId | null>(initialThemeId ?? null);
+  const pendingInitialColorModeRef = useRef<ColorMode | null>(
+    initialColorMode ?? null
+  );
+
+  useEffect(() => {
+    if (didApplyInitialFromUrlRef.current) {
+      return;
+    }
+    didApplyInitialFromUrlRef.current = true;
+    if (initialThemeId) {
+      globalTheme.setThemeId(initialThemeId);
+    }
+    if (initialColorMode) {
+      globalTheme.setColorMode(initialColorMode);
+    }
+  }, [globalTheme, initialThemeId, initialColorMode]);
+
+  useEffect(() => {
+    if (pendingInitialThemeRef.current !== null) {
+      if (globalTheme.themeId === pendingInitialThemeRef.current) {
+        pendingInitialThemeRef.current = null;
+      }
+      return;
+    }
+    setThemeId(globalTheme.themeId);
+  }, [globalTheme.themeId]);
+
+  useEffect(() => {
+    if (pendingInitialColorModeRef.current !== null) {
+      if (globalTheme.colorMode === pendingInitialColorModeRef.current) {
+        pendingInitialColorModeRef.current = null;
+      }
+      return;
+    }
+    setColorMode(globalTheme.colorMode);
+  }, [globalTheme.colorMode]);
 
   const [touched, setTouched] = useState<Record<RegisterFieldName, boolean>>({
     businessName: false,
@@ -383,7 +438,7 @@ export function RegisterAccountForm() {
       acceptTerms,
       acceptPrivacy,
       themeId,
-      colorMode: DEFAULT_COLOR_MODE
+      colorMode
     });
 
     if (!parsedPayload.success) {
@@ -888,7 +943,11 @@ export function RegisterAccountForm() {
                   name="themeId"
                   value={theme.id}
                   checked={isSelected}
-                  onChange={() => setThemeId(theme.id)}
+                  onChange={() => {
+                    pendingInitialThemeRef.current = null;
+                    setThemeId(theme.id);
+                    globalTheme.setThemeId(theme.id);
+                  }}
                   className="sr-only"
                 />
                 <span className="flex items-center gap-1.5" aria-hidden="true">

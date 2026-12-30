@@ -54,7 +54,8 @@ En los **16 modos** resultantes (`[data-theme="<id>"][data-color-mode="light|dar
 ### Estados Transaccionales y Prevención de FOUC
 - **Estados semánticos:** `--state-conflict` (`bg`, `border`, tinta) para colisiones `409 Conflict` y errores de campo; `--state-success` (`bg`, `border`, tinta) para confirmaciones y conexión SSE activa. Ambos pares ajustan luminancia en modo oscuro para mantener contraste `>= 6.5:1`.
 - **Sincronización sin destellos (`ThemeProvider` + script inline):** `<head>` declara `<meta name="color-scheme" content="light dark">` y ejecuta un script síncrono mínimo antes del primer pintado que lee `localStorage` (`agenda-core-theme`, `agenda-core-color-mode`) y `prefers-color-scheme`, aplicando `data-theme` y `data-color-mode` sobre `<html>`.
-- **Selector accesible (`ThemeSwitcher`):** ofrece variante `compact` (panel flotante en cabecera con cierre por `Escape` y clic exterior) y variante `inline` (para configuración de apariencia del negocio y registro), mostrando muestra tricolor (`spine + accent + marker`) y selector de tres estados (`Claro | Oscuro | Sistema`).
+- **Alcance `[data-theme]` por contenedor:** además de `:root`, los selectores `[data-theme="<id>"][data-color-mode="light|dark"]` operan sobre cualquier contenedor descendiente, permitiendo renderizar tarjetas de vista previa con paletas independientes dentro de la misma pantalla sin alterar el tema global.
+- **Selector accesible siempre en portal (`ThemeSwitcher`):** ofrece variante `compact` (desplegable montado siempre mediante `createPortal` en `document.body` para evitar recortes por `backdrop-filter` o `overflow` en cabeceras fijas, con cierre por `Escape` y clic exterior) y variante `inline` (para configuración de apariencia del negocio y registro), mostrando muestra tricolor (`spine + accent + marker`) y selector de tres estados (`Claro | Oscuro | Sistema`).
 
 ---
 
@@ -83,9 +84,9 @@ El sistema combina dos familias cargadas vía `next/font/google` con `display: "
 
 ## 4. Elevación, Ilustración, Carrusel y Objetivos Táctiles
 
-- **Bordes arquitectónicos limpios:** las superficies se delimitan con `1px solid var(--border-subtle)` y bloques focales `--bg-spine`, evitando sombras difusas pesadas y degradados decorativos.
+- **Elevación tonal y bordes arquitectónicos limpios:** en modo claro las superficies combinan `1px solid var(--border-subtle)` con `.surface-elevated` y atmósfera `.hero-aura` en el hero; en modo oscuro la jerarquía se apoya en **elevación tonal** (pasos calibrados de luminancia entre `--bg-canvas`, `--bg-surface` y `--bg-subtle` más resplandor superior sutil en `.surface-elevated`) en lugar de sombras negras pesadas.
 - **Cero emojis:** toda la iconografía e ilustración (`AgendaIllustrations`, `BrandLogo`, iconos de controles) utiliza vectores SVG propios de trazo limpio (`stroke-width="1.75"`, `stroke-linecap="round"`, `stroke-linejoin="round"`).
-- **Carrusel accesible con `scroll-snap` (`BusinessShowcaseCarousel`):** pista desplazable nativa (`scroll-snap-type: x mandatory`, `overscroll-behavior-x: contain`, `touch-action: manipulation`), botones `Anterior` y `Siguiente` ubicados antes de la pista en el DOM, puntos indicadores con área táctil `>= 44×44px` cuya marca activa cambia de ancho y borde (`aria-current="true"`, sin depender solo del color) y región viva `aria-live="polite"` que anuncia el ejemplo activo al asentarse el desplazamiento.
+- **Carrusel rotativo multi-paleta con `scroll-snap` (`BusinessShowcaseCarousel`):** presenta **5 rubros** (*Fitness*, *Consultorio*, *Salón*, *Grupales* y *Pilates*), cada uno en su propia paleta mediante `[data-theme]` por tarjeta. Incluye pestañas rápidas con barra de progreso animada `.showcase-progress-bar`, rotación automática cada `4200ms`, controles `Pausar`/`Reanudar` (`aria-pressed`), `Anterior` y `Siguiente` antes de la pista en el DOM, pausa inmediata ante `mouseenter`, `focusin`, interacción táctil (`pointerdown`/`touchstart`) o `prefers-reduced-motion: reduce`, puntos indicadores `>= 44×44px` (`aria-current="true"`) y región viva `aria-live="polite"`.
 - **Objetivos táctiles (`.touch-target`):** altura mínima de `44px` a `48px` en controles interactivos y `font-size: max(16px, 1rem)` en campos de formulario para evitar zoom forzado en iOS Safari.
 
 ---
