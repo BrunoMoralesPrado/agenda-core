@@ -162,12 +162,12 @@ export function ConfirmActionDialog({
             </span>
           ) : null}
           <div className="min-w-0 flex-1">
-            <h1
+            <h2
               id={titleId}
               className="text-[1.125rem] font-semibold leading-[1.35] text-primary"
             >
               {title}
-            </h1>
+            </h2>
             <p
               id={descriptionId}
               className="mt-1.5 text-[0.9375rem] leading-[1.5] text-muted"

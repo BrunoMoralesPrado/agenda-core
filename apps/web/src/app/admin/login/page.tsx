@@ -7,6 +7,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AdminLoginForm } from "../../../components/admin/AdminLoginForm";
+import { BrandLogo } from "../../../components/brand/BrandLogo";
+import { ThemeSwitcher } from "../../../components/theme/ThemeSwitcher";
 import { getAuthenticatedAdminSession } from "../../../lib/admin-auth";
 import { getWebDb } from "../../../lib/db";
 
@@ -17,7 +19,7 @@ export const metadata: Metadata = {
     absolute: "Panel del negocio — Iniciar sesión | Agenda Core"
   },
   description:
-    "Accede al panel operativo de tu negocio para gestionar citas, catálogo y horarios de atención."
+    "Abre el cuaderno operativo de tu negocio para revisar citas en vivo, anotar reservas manuales y compartir tu enlace por WhatsApp."
 };
 
 interface AdminLoginPageProps {
@@ -69,63 +71,105 @@ export default async function AdminLoginPage({
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-primary">
-      <header className="border-b border-subtle bg-canvas">
-        <div className="mx-auto flex w-full max-w-xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+      <header className="border-b border-subtle bg-surface">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <Link
             href="/"
-            className="touch-target inline-flex items-center gap-2.5 rounded-xl pr-2"
+            className="touch-target inline-flex items-center rounded-xl pr-2"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-soft text-accent">
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.75}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <rect x="3.5" y="4.5" width="17" height="16" rx="2.5" />
-                <path d="M8 2.75v3.5" />
-                <path d="M16 2.75v3.5" />
-                <path d="M3.5 9.5h17" />
-                <path d="M8.5 14l2.25 2.25L15.5 11.5" />
-              </svg>
-            </span>
-            <span className="text-base font-semibold tracking-tight text-primary">
-              Agenda Core
-            </span>
+            <BrandLogo size="sm" />
           </Link>
 
-          <Link
-            href="/"
-            className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center rounded-xl px-3 text-[0.9375rem] font-medium text-muted hover:bg-subtle hover:text-primary"
-          >
-            Portada pública
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <ThemeSwitcher variant="compact" />
+            <Link
+              href="/registro"
+              className="ui-press touch-target hidden min-h-[44px] items-center justify-center rounded-xl border border-strong bg-surface px-3.5 py-2 text-[0.875rem] font-semibold text-primary hover:border-accent hover:bg-accent-soft sm:inline-flex"
+            >
+              Crear cuenta
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center px-4 py-8 sm:px-6 sm:py-12">
-        <div className="ui-enter">
-          <h1 className="text-[1.75rem] font-bold leading-[1.2] tracking-[-0.025em] text-primary sm:text-[2rem]">
-            Entra al panel de tu negocio
-          </h1>
-          <p className="mt-2.5 max-w-[60ch] text-base leading-[1.55] text-muted">
-            Revisa la agenda en vivo, confirma o cancela citas y ajusta tus
-            horarios de atención.
-          </p>
-        </div>
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center px-4 py-8 sm:px-6 sm:py-12">
+        {/* Cuaderno abierto: lomo izquierdo encuadernado + hoja derecha de acceso */}
+        <div className="ui-enter grid overflow-hidden rounded-2xl border border-subtle bg-surface lg:grid-cols-[20.5rem_minmax(0,1fr)]">
+          {/* Lomo encuadernado */}
+          <div className="flex flex-col justify-between gap-6 bg-spine p-6 text-spine-ink sm:p-8">
+            <div className="flex flex-col gap-5">
+              <div className="inline-flex self-start rounded-xl border border-subtle bg-surface px-3 py-1.5 text-primary">
+                <BrandLogo size="sm" />
+              </div>
 
-        <div className="ui-enter mt-6">
-          <AdminLoginForm
-            tenants={tenants}
-            initialTenantSlug={initialTenantSlug}
-            activeSession={activeSession}
-          />
+              <div>
+                <h1 className="font-serif text-[2rem] leading-[1.1] text-spine-ink sm:text-[2.25rem]">
+                  Abre el cuaderno de tu negocio
+                </h1>
+                <p className="mt-3 text-[0.9375rem] leading-[1.55] text-spine-muted">
+                  Revisa las citas del día, anota reservas de mostrador y ajusta
+                  tus horarios o días festivos en un solo lugar.
+                </p>
+              </div>
+
+              <ul className="flex flex-col gap-2.5 border-t border-white/15 pt-4 text-[0.875rem] text-spine-muted">
+                <li className="flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-marker"
+                  />
+                  <span>Vistas por día, mes y resumen anual</span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-marker"
+                  />
+                  <span>Sincronización inmediata con tu enlace público</span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-marker"
+                  />
+                  <span>Instalable como app en tu teléfono</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="rounded-xl border border-white/15 bg-white/10 p-4">
+              <p className="text-[0.875rem] text-spine-muted">
+                ¿Aún no tienes tu enlace de reservas?
+              </p>
+              <Link
+                href="/registro"
+                className="ui-press touch-target mt-2.5 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-surface px-3.5 py-2 text-center text-[0.875rem] font-semibold text-primary hover:bg-subtle"
+              >
+                ¿Nuevo negocio? Crear cuenta
+              </Link>
+            </div>
+          </div>
+
+          {/* Hoja derecha del formulario */}
+          <div className="relative p-5 sm:p-8">
+            <svg
+              width="26"
+              height="38"
+              viewBox="0 0 26 38"
+              fill="none"
+              aria-hidden="true"
+              focusable="false"
+              className="pointer-events-none absolute right-6 top-0 hidden sm:block"
+            >
+              <path d="M2 0H24V35L13 27.5L2 35V0Z" fill="var(--marker)" />
+            </svg>
+
+            <AdminLoginForm
+              tenants={tenants}
+              initialTenantSlug={initialTenantSlug}
+              activeSession={activeSession}
+            />
+          </div>
         </div>
       </main>
     </div>

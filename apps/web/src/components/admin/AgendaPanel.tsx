@@ -2,10 +2,14 @@
 
 import {
   adminBookingsResponseSchema,
+  adminBookingsSummaryResponseSchema,
   availabilityEventSchema,
   bookingResponseSchema,
   type AdminBookingItem,
-  type AdminResource
+  type AdminBookingsSummaryDay,
+  type AdminResource,
+  type AdminScheduleBlock,
+  type AdminService
 } from "@agenda-core/api";
 import { isValidIsoDate, type BookingStatus } from "@agenda-core/core";
 import {
@@ -18,25 +22,33 @@ import {
 } from "react";
 import {
   addDaysToIsoDate,
-  formatBookingStatusLabel,
-  formatRangeHeading,
-  formatShortDateLabel,
-  getBookingStatusBadgeClass,
-  getWeekBoundsFromDate,
-  parseApiErrorMessage
+  addMonthsToIsoDate,
+  addYearsToIsoDate,
+  formatDaySheetHeading,
+  formatMonthYearHeading,
+  getBlocksForLocalDate,
+  getMonthBoundsFromDate,
+  parseApiErrorMessage,
+  parseIsoDateParts
 } from "./admin-format";
 import {
   AlertCircleIcon,
-  BanIcon,
-  CalendarIcon,
   CheckCircleIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ClockIcon,
+  PlusIcon,
   RefreshIcon
 } from "./admin-icons";
-import { ConfirmActionDialog } from "./ConfirmActionDialog";
+import { InlineHelpButton, type AdminHelpTopicId } from "./AdminHelpDialog";
+import { AgendaDayView } from "./AgendaDayView";
+import { AgendaMonthView } from "./AgendaMonthView";
+import { AgendaYearView } from "./AgendaYearView";
+import {
+  BookingInspectorPanel,
+  type InspectorMode,
+  type ManualBookingDraftSeed
+} from "./BookingInspectorPanel";
 
 export interface AgendaPanelProps {
   readonly tenantSlug: string;
@@ -46,10 +58,13 @@ export interface AgendaPanelProps {
   readonly initialTo: string;
   readonly initialBookings: readonly AdminBookingItem[];
   readonly resources: readonly AdminResource[];
+  readonly services: readonly AdminService[];
+  readonly blocks: readonly AdminScheduleBlock[];
+  readonly onOpenHelp: (topic: AdminHelpTopicId) => void;
   readonly onAnnounce: (message: string) => void;
 }
 
-type AgendaViewMode = "day" | "week";
+export type AgendaViewMode = "day" | "month" | "year";
 type SseStatus = "connecting" | "connected" | "reconnecting";
 
 const STATUS_FILTER_OPTIONS: ReadonlyArray<{
@@ -59,8 +74,7 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{
   { value: "all", label: "Todos los estados" },
   { value: "pending", label: "Pendientes" },
   { value: "confirmed", label: "Confirmadas" },
-  { value: "cancelled", label: "Canceladas" },
-  { value: "expired", label: "Vencidas" }
+  { value: "cancelled", label: "Canceladas" }
 ];
 
 function extractUpdatedBookingStatus(
@@ -90,37 +104,55 @@ export function AgendaPanel({
   initialTo,
   initialBookings,
   resources,
+  services,
+  blocks,
+  onOpenHelp,
   onAnnounce
 }: AgendaPanelProps) {
-  const [viewMode, setViewMode] = useState<AgendaViewMode>("week");
+  const [viewMode, setViewMode] = useState<AgendaViewMode>("day");
   const [anchorDate, setAnchorDate] = useState<string>(todayIso);
   const [rangeFrom, setRangeFrom] = useState<string>(initialFrom);
   const [rangeTo, setRangeTo] = useState<string>(initialTo);
 
-  const [statusFilter, setStatusFilter] = useState<"all" | BookingStatus>(
-    "all"
-  );
+  const [statusFilter, setStatusFilter] = useState<"all" | BookingStatus>("all");
   const [resourceFilter, setResourceFilter] = useState<string>("all");
 
   const [bookings, setBookings] = useState<AdminBookingItem[]>(() => [
     ...initialBookings
   ]);
+  const [summaryDays, setSummaryDays] = useState<AdminBookingsSummaryDay[]>([]);
+  const [summaryYearLoaded, setSummaryYearLoaded] = useState<number | null>(
+    null
+  );
+
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
-  const [confirmingBookingId, setConfirmingBookingId] = useState<string | null>(
+  // Bloque 3 (Inspector / Registro rápido)
+  const [inspectorMode, setInspectorMode] = useState<InspectorMode>("idle");
+  const [isMobileInspectorOpen, setIsMobileInspectorOpen] =
+    useState<boolean>(false);
+  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(
     null
   );
-  const [bookingPendingCancel, setBookingPendingCancel] =
-    useState<AdminBookingItem | null>(null);
+  const [draftSeed, setDraftSeed] = useState<ManualBookingDraftSeed>(() => ({
+    dateIso: todayIso,
+    timeHm: "09:00"
+  }));
+
+  const [isConfirming, setIsConfirming] = useState<boolean>(false);
   const [isCancelling, setIsCancelling] = useState<boolean>(false);
 
   const [sseStatus, setSseStatus] = useState<SseStatus>("connecting");
 
-  const abortRef = useRef<AbortController | null>(null);
-  const queryStateRef = useRef({
+  const bookingsAbortRef = useRef<AbortController | null>(null);
+  const summaryAbortRef = useRef<AbortController | null>(null);
+
+  const activeQueryRef = useRef({
+    viewMode: "day" as AgendaViewMode,
+    anchorDate: todayIso,
     from: initialFrom,
     to: initialTo,
     status: "all" as "all" | BookingStatus,
@@ -128,15 +160,24 @@ export function AgendaPanel({
   });
 
   useEffect(() => {
-    queryStateRef.current = {
+    activeQueryRef.current = {
+      viewMode,
+      anchorDate,
       from: rangeFrom,
       to: rangeTo,
       status: statusFilter,
       resourceId: resourceFilter
     };
-  }, [rangeFrom, rangeTo, statusFilter, resourceFilter]);
+  }, [anchorDate, rangeFrom, rangeTo, resourceFilter, statusFilter, viewMode]);
 
-  const fetchBookings = useCallback(
+  useEffect(() => {
+    return () => {
+      bookingsAbortRef.current?.abort();
+      summaryAbortRef.current?.abort();
+    };
+  }, []);
+
+  const fetchBookingsRange = useCallback(
     async (options: {
       readonly from: string;
       readonly to: string;
@@ -154,9 +195,9 @@ export function AgendaPanel({
         announceSummary = false
       } = options;
 
-      abortRef.current?.abort();
+      bookingsAbortRef.current?.abort();
       const controller = new AbortController();
-      abortRef.current = controller;
+      bookingsAbortRef.current = controller;
 
       if (!silent) {
         setIsLoading(true);
@@ -183,7 +224,7 @@ export function AgendaPanel({
 
         if (
           controller.signal.aborted ||
-          abortRef.current !== controller
+          bookingsAbortRef.current !== controller
         ) {
           return;
         }
@@ -195,7 +236,7 @@ export function AgendaPanel({
             setLoadError(
               parseApiErrorMessage(
                 rawJson,
-                "No pudimos cargar las reservas de este periodo."
+                "No pudimos cargar las citas de este periodo."
               )
             );
           }
@@ -217,11 +258,10 @@ export function AgendaPanel({
 
         if (announceSummary) {
           const total = parsed.data.bookings.length;
-          const label = formatRangeHeading(from, to, timezone);
           onAnnounce(
             total === 0
-              ? `Sin reservas registradas para ${label}.`
-              : `${total} ${total === 1 ? "reserva cargada" : "reservas cargadas"} para ${label}.`
+              ? "Sin citas registradas en el periodo visible."
+              : `${total} ${total === 1 ? "cita cargada" : "citas cargadas"}.`
           );
         }
       } catch (error: unknown) {
@@ -231,26 +271,153 @@ export function AgendaPanel({
         ) {
           return;
         }
-        if (!silent && abortRef.current === controller) {
+        if (!silent && bookingsAbortRef.current === controller) {
           setLoadError(
             "No pudimos conectar para actualizar la agenda. Revisa tu conexión."
           );
         }
       } finally {
-        if (abortRef.current === controller) {
+        if (bookingsAbortRef.current === controller) {
           setIsLoading(false);
         }
       }
     },
-    [onAnnounce, tenantSlug, timezone]
+    [onAnnounce, tenantSlug]
   );
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
+  const fetchYearSummary = useCallback(
+    async (options: {
+      readonly year: number;
+      readonly resourceId: string;
+      readonly silent?: boolean;
+      readonly announceSummary?: boolean;
+    }) => {
+      const {
+        year,
+        resourceId,
+        silent = false,
+        announceSummary = false
+      } = options;
 
+      summaryAbortRef.current?.abort();
+      const controller = new AbortController();
+      summaryAbortRef.current = controller;
+
+      if (!silent) {
+        setIsLoading(true);
+        setLoadError(null);
+      }
+
+      try {
+        const search = new URLSearchParams({ year: String(year) });
+        if (resourceId !== "all") {
+          search.set("resourceId", resourceId);
+        }
+
+        const response = await fetch(
+          `/api/admin/tenants/${encodeURIComponent(tenantSlug)}/bookings/summary?${search.toString()}`,
+          {
+            method: "GET",
+            cache: "no-store",
+            signal: controller.signal
+          }
+        );
+
+        if (
+          controller.signal.aborted ||
+          summaryAbortRef.current !== controller
+        ) {
+          return;
+        }
+
+        const rawJson: unknown = await response.json().catch(() => null);
+
+        if (!response.ok) {
+          if (!silent) {
+            setLoadError(
+              parseApiErrorMessage(
+                rawJson,
+                "No pudimos cargar el resumen anual de la agenda."
+              )
+            );
+          }
+          return;
+        }
+
+        const parsed = adminBookingsSummaryResponseSchema.safeParse(rawJson);
+        if (!parsed.success) {
+          if (!silent) {
+            setLoadError(
+              "Recibimos un formato inesperado al consultar el resumen anual."
+            );
+          }
+          return;
+        }
+
+        setSummaryDays(parsed.data.days);
+        setSummaryYearLoaded(year);
+        setLoadError(null);
+
+        if (announceSummary) {
+          const totalActive = parsed.data.days.reduce(
+            (acc, item) => acc + item.confirmedCount + item.pendingCount,
+            0
+          );
+          onAnnounce(
+            `Resumen ${year}: ${totalActive} ${totalActive === 1 ? "cita activa" : "citas activas"}.`
+          );
+        }
+      } catch (error: unknown) {
+        if (
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError")
+        ) {
+          return;
+        }
+        if (!silent && summaryAbortRef.current === controller) {
+          setLoadError(
+            "No pudimos conectar para cargar el resumen anual. Revisa tu conexión."
+          );
+        }
+      } finally {
+        if (summaryAbortRef.current === controller) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [onAnnounce, tenantSlug]
+  );
+
+  const refreshActiveView = useCallback(
+    (options?: { readonly silent?: boolean; readonly announce?: boolean }) => {
+      const current = activeQueryRef.current;
+      const silent = options?.silent ?? false;
+      const announce = options?.announce ?? false;
+
+      if (current.viewMode === "year") {
+        const { year } = parseIsoDateParts(current.anchorDate);
+        void fetchYearSummary({
+          year,
+          resourceId: current.resourceId,
+          silent,
+          announceSummary: announce
+        });
+        return;
+      }
+
+      void fetchBookingsRange({
+        from: current.from,
+        to: current.to,
+        status: current.status,
+        resourceId: current.resourceId,
+        silent,
+        announceSummary: announce
+      });
+    },
+    [fetchBookingsRange, fetchYearSummary]
+  );
+
+  // Sincronización SSE en vivo conservada
   useEffect(() => {
     if (typeof EventSource === "undefined") {
       return;
@@ -288,22 +455,15 @@ export function AgendaPanel({
         return;
       }
 
-      const currentQuery = queryStateRef.current;
-      void fetchBookings({
-        from: currentQuery.from,
-        to: currentQuery.to,
-        status: currentQuery.status,
-        resourceId: currentQuery.resourceId,
-        silent: true
-      });
+      refreshActiveView({ silent: true });
 
       const eventType = parsedEvent.data.type;
       if (eventType === "slot_occupied") {
-        onAnnounce("Nueva reserva recibida en tiempo real.");
+        onAnnounce("Nueva cita recibida en tiempo real.");
       } else if (eventType === "slot_released") {
         onAnnounce("Un horario quedó libre en la agenda.");
       } else if (eventType === "booking_confirmed") {
-        onAnnounce("Una reserva cambió a estado confirmado.");
+        onAnnounce("Una cita cambió a estado confirmado.");
       }
     };
 
@@ -317,102 +477,144 @@ export function AgendaPanel({
       source.removeEventListener("availability", handleAvailability);
       source.close();
     };
-  }, [fetchBookings, onAnnounce, tenantSlug]);
+  }, [onAnnounce, refreshActiveView, tenantSlug]);
 
-  const applyDateAndMode = (
-    nextAnchor: string,
-    nextMode: AgendaViewMode,
-    nextStatus = statusFilter,
-    nextResource = resourceFilter
-  ) => {
-    const bounds =
-      nextMode === "day"
-        ? { from: nextAnchor, to: nextAnchor }
-        : (() => {
-            const week = getWeekBoundsFromDate(nextAnchor, timezone);
-            return { from: week.monday, to: week.sunday };
-          })();
+  const navigateTo = useCallback(
+    (
+      nextAnchor: string,
+      nextMode: AgendaViewMode,
+      nextStatus = statusFilter,
+      nextResource = resourceFilter
+    ) => {
+      setAnchorDate(nextAnchor);
+      setViewMode(nextMode);
+      setActionError(null);
 
-    setAnchorDate(nextAnchor);
-    setViewMode(nextMode);
-    setRangeFrom(bounds.from);
-    setRangeTo(bounds.to);
-    setActionError(null);
+      if (nextMode === "year") {
+        const { year } = parseIsoDateParts(nextAnchor);
+        void fetchYearSummary({
+          year,
+          resourceId: nextResource,
+          announceSummary: true
+        });
+        return;
+      }
 
-    void fetchBookings({
-      from: bounds.from,
-      to: bounds.to,
-      status: nextStatus,
-      resourceId: nextResource,
-      announceSummary: true
-    });
-  };
+      if (nextMode === "month") {
+        const monthBounds = getMonthBoundsFromDate(nextAnchor);
+        setRangeFrom(monthBounds.firstDay);
+        setRangeTo(monthBounds.lastDay);
+        void fetchBookingsRange({
+          from: monthBounds.firstDay,
+          to: monthBounds.lastDay,
+          status: nextStatus,
+          resourceId: nextResource,
+          announceSummary: true
+        });
+        return;
+      }
 
-  const handleStepDate = (direction: -1 | 1) => {
-    const stepDays = viewMode === "day" ? direction : direction * 7;
-    const nextDate = addDaysToIsoDate(anchorDate, stepDays);
-    applyDateAndMode(nextDate, viewMode);
-  };
+      // Vista Día: si la fecha ya está cubierta por un rango mensual sin cambios de filtro,
+      // igualmente consultamos el día exacto (o el mes) para garantizar datos frescos al instante
+      setRangeFrom(nextAnchor);
+      setRangeTo(nextAnchor);
+      void fetchBookingsRange({
+        from: nextAnchor,
+        to: nextAnchor,
+        status: nextStatus,
+        resourceId: nextResource,
+        announceSummary: true
+      });
+    },
+    [fetchBookingsRange, fetchYearSummary, resourceFilter, statusFilter]
+  );
 
-  const handleDateInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const value = event.target.value;
-    if (!isValidIsoDate(value)) {
+  const handleStepPeriod = (direction: -1 | 1) => {
+    if (viewMode === "day") {
+      navigateTo(addDaysToIsoDate(anchorDate, direction), "day");
       return;
     }
-    applyDateAndMode(value, viewMode);
+    if (viewMode === "month") {
+      navigateTo(addMonthsToIsoDate(anchorDate, direction), "month");
+      return;
+    }
+    navigateTo(addYearsToIsoDate(anchorDate, direction), "year");
   };
 
-  const handleStatusFilterChange = (event: ChangeEvent<HTMLSelectElement>) => {
-    const nextStatus = event.target.value as "all" | BookingStatus;
-    setStatusFilter(nextStatus);
-    setActionError(null);
-    void fetchBookings({
-      from: rangeFrom,
-      to: rangeTo,
-      status: nextStatus,
-      resourceId: resourceFilter,
-      announceSummary: true
-    });
+  const handleDatePickerChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const val = event.target.value;
+    if (!isValidIsoDate(val)) {
+      return;
+    }
+    navigateTo(val, viewMode);
   };
 
   const handleResourceFilterChange = (
     event: ChangeEvent<HTMLSelectElement>
   ) => {
-    const nextResource = event.target.value;
-    setResourceFilter(nextResource);
-    setActionError(null);
-    void fetchBookings({
-      from: rangeFrom,
-      to: rangeTo,
-      status: statusFilter,
-      resourceId: nextResource,
-      announceSummary: true
-    });
+    const nextRes = event.target.value;
+    setResourceFilter(nextRes);
+    navigateTo(anchorDate, viewMode, statusFilter, nextRes);
   };
 
-  const handleClearFilters = () => {
-    setStatusFilter("all");
-    setResourceFilter("all");
-    void fetchBookings({
-      from: rangeFrom,
-      to: rangeTo,
-      status: "all",
-      resourceId: "all",
-      announceSummary: true
+  const handleStatusFilterChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const nextStatus = event.target.value as "all" | BookingStatus;
+    setStatusFilter(nextStatus);
+    navigateTo(anchorDate, viewMode, nextStatus, resourceFilter);
+  };
+
+  const handleOpenManualCreate = (seed?: Partial<ManualBookingDraftSeed>) => {
+    const preferredResource =
+      seed?.resourceId ??
+      (resourceFilter !== "all" ? resourceFilter : undefined);
+    setSelectedBookingId(null);
+    setDraftSeed({
+      dateIso: seed?.dateIso ?? anchorDate,
+      timeHm: seed?.timeHm ?? "09:00",
+      resourceId: preferredResource
     });
+    setInspectorMode("create");
+    setIsMobileInspectorOpen(true);
+  };
+
+  const handleSelectBooking = (booking: AdminBookingItem) => {
+    setSelectedBookingId(booking.id);
+    setInspectorMode("detail");
+    setIsMobileInspectorOpen(true);
+  };
+
+  const handleBookingCreated = (created: AdminBookingItem) => {
+    setBookings((prev) => {
+      const filtered = prev.filter((item) => item.id !== created.id);
+      return [...filtered, created].sort((a, b) =>
+        a.startAt.localeCompare(b.startAt)
+      );
+    });
+    setSelectedBookingId(created.id);
+    setInspectorMode("detail");
+    const msg = `Cita de ${created.customerName} guardada a las ${created.localStart}.`;
+    setActionNotice(msg);
+    onAnnounce(msg);
+
+    // Si se anotó en la fecha distinta o estamos en vista Año, refrescamos silenciosamente
+    if (viewMode === "year" || created.localDate !== anchorDate) {
+      if (viewMode === "day") {
+        navigateTo(created.localDate, "day");
+      } else {
+        refreshActiveView({ silent: true });
+      }
+    }
   };
 
   const handleConfirmBooking = async (booking: AdminBookingItem) => {
-    setConfirmingBookingId(booking.id);
+    setIsConfirming(true);
     setActionError(null);
     setActionNotice(null);
 
     try {
       const response = await fetch(
         `/api/admin/tenants/${encodeURIComponent(tenantSlug)}/bookings/${encodeURIComponent(booking.id)}/confirm`,
-        {
-          method: "POST"
-        }
+        { method: "POST" }
       );
 
       const rawJson: unknown = await response.json().catch(() => null);
@@ -421,7 +623,7 @@ export function AgendaPanel({
         setActionError(
           parseApiErrorMessage(
             rawJson,
-            "No pudimos confirmar esta reserva. Verifica que siga vigente."
+            "No pudimos confirmar esta cita. Verifica que siga vigente."
           )
         );
         return;
@@ -434,44 +636,28 @@ export function AgendaPanel({
         )
       );
 
-      const successText = `Reserva de ${booking.customerName} (${booking.localStart}) confirmada.`;
-      setActionNotice(successText);
-      onAnnounce(successText);
-
-      if (statusFilter !== "all" && statusFilter !== nextStatus) {
-        void fetchBookings({
-          from: rangeFrom,
-          to: rangeTo,
-          status: statusFilter,
-          resourceId: resourceFilter,
-          silent: true
-        });
-      }
+      const msg = `Cita de ${booking.customerName} (${booking.localStart}) confirmada.`;
+      setActionNotice(msg);
+      onAnnounce(msg);
+      refreshActiveView({ silent: true });
     } catch {
       setActionError(
-        "No pudimos conectar con el servidor para confirmar la reserva."
+        "No pudimos conectar con el servidor para confirmar la cita."
       );
     } finally {
-      setConfirmingBookingId(null);
+      setIsConfirming(false);
     }
   };
 
-  const handleExecuteCancelBooking = async () => {
-    if (!bookingPendingCancel) {
-      return;
-    }
-
-    const target = bookingPendingCancel;
+  const handleCancelBooking = async (booking: AdminBookingItem) => {
     setIsCancelling(true);
     setActionError(null);
     setActionNotice(null);
 
     try {
       const response = await fetch(
-        `/api/admin/tenants/${encodeURIComponent(tenantSlug)}/bookings/${encodeURIComponent(target.id)}/cancel`,
-        {
-          method: "POST"
-        }
+        `/api/admin/tenants/${encodeURIComponent(tenantSlug)}/bookings/${encodeURIComponent(booking.id)}/cancel`,
+        { method: "POST" }
       );
 
       const rawJson: unknown = await response.json().catch(() => null);
@@ -480,574 +666,432 @@ export function AgendaPanel({
         setActionError(
           parseApiErrorMessage(
             rawJson,
-            "No pudimos cancelar esta reserva en este momento."
+            "No pudimos cancelar esta cita en este momento."
           )
         );
-        setIsCancelling(false);
-        setBookingPendingCancel(null);
         return;
       }
 
       const nextStatus = extractUpdatedBookingStatus(rawJson, "cancelled");
       setBookings((prev) =>
         prev.map((item) =>
-          item.id === target.id ? { ...item, status: nextStatus } : item
+          item.id === booking.id ? { ...item, status: nextStatus } : item
         )
       );
 
-      const cancelText = `Reserva de ${target.customerName} (${target.localStart}) cancelada y horario liberado.`;
-      setActionNotice(cancelText);
-      onAnnounce(cancelText);
-      setIsCancelling(false);
-      setBookingPendingCancel(null);
-
-      if (statusFilter !== "all" && statusFilter !== nextStatus) {
-        void fetchBookings({
-          from: rangeFrom,
-          to: rangeTo,
-          status: statusFilter,
-          resourceId: resourceFilter,
-          silent: true
-        });
-      }
+      const msg = `Cita de ${booking.customerName} (${booking.localStart}) cancelada y horario liberado.`;
+      setActionNotice(msg);
+      onAnnounce(msg);
+      refreshActiveView({ silent: true });
     } catch {
       setActionError(
-        "No pudimos conectar con el servidor para cancelar la reserva."
+        "No pudimos conectar con el servidor para cancelar la cita."
       );
+    } finally {
       setIsCancelling(false);
-      setBookingPendingCancel(null);
     }
   };
 
-  const rangeLabel = useMemo(
-    () => formatRangeHeading(rangeFrom, rangeTo, timezone),
-    [rangeFrom, rangeTo, timezone]
+  const selectedBooking = useMemo(
+    () => bookings.find((item) => item.id === selectedBookingId) ?? null,
+    [bookings, selectedBookingId]
   );
 
-  const hasActiveFilters = statusFilter !== "all" || resourceFilter !== "all";
+  const dayBlocks = useMemo(
+    () => getBlocksForLocalDate(blocks, anchorDate, timezone, resourceFilter),
+    [anchorDate, blocks, resourceFilter, timezone]
+  );
+
+  const summaryBlockDates = useMemo(() => {
+    const set = new Set<string>();
+    const { year } = parseIsoDateParts(anchorDate);
+    if (summaryYearLoaded === year) {
+      for (const day of summaryDays) {
+        if (day.hasBlock) {
+          set.add(day.date);
+        }
+      }
+    }
+    return set;
+  }, [anchorDate, summaryDays, summaryYearLoaded]);
+
+  const sheetHeading = useMemo(() => {
+    if (viewMode === "day") {
+      return formatDaySheetHeading(anchorDate, timezone);
+    }
+    if (viewMode === "month") {
+      return formatMonthYearHeading(anchorDate);
+    }
+    return `Agenda anual ${parseIsoDateParts(anchorDate).year}`;
+  }, [anchorDate, timezone, viewMode]);
+
+  const sheetCountSubtitle = useMemo(() => {
+    if (viewMode === "year") {
+      const totalYearActive = summaryDays.reduce(
+        (acc, d) => acc + d.confirmedCount + d.pendingCount,
+        0
+      );
+      return `${totalYearActive} ${totalYearActive === 1 ? "cita activa en el año" : "citas activas en el año"}`;
+    }
+    if (viewMode === "day") {
+      const dayItems = bookings.filter((b) => b.localDate === anchorDate);
+      const activeDayCount = dayItems.filter(
+        (b) => b.status === "confirmed" || b.status === "pending"
+      ).length;
+      return `${activeDayCount} ${activeDayCount === 1 ? "cita activa este día" : "citas activas este día"}`;
+    }
+    const activeMonthCount = bookings.filter(
+      (b) => b.status === "confirmed" || b.status === "pending"
+    ).length;
+    return `${activeMonthCount} ${activeMonthCount === 1 ? "cita activa en el mes" : "citas activas en el mes"}`;
+  }, [anchorDate, bookings, summaryDays, viewMode]);
+
+  const activeYear = parseIsoDateParts(anchorDate).year;
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-4 rounded-2xl border border-subtle bg-surface p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-[1.375rem] font-semibold leading-[1.3] tracking-[-0.015em] text-primary">
-              {rangeLabel}
-            </h2>
-            <p className="mt-0.5 text-[0.9375rem] text-muted tabular-nums">
-              {bookings.length}{" "}
-              {bookings.length === 1
-                ? "cita en pantalla"
-                : "citas en pantalla"}
-            </p>
+    <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
+      {/* Bloque 2 — Hoja central protagonista de Agenda */}
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
+        {/* Cabecera de la hoja de agenda con listón marcapáginas */}
+        <div className="relative overflow-hidden rounded-2xl border border-subtle bg-surface p-4 sm:p-5">
+          {/* Listón marcapáginas decorativo */}
+          <svg
+            width="24"
+            height="34"
+            viewBox="0 0 24 34"
+            fill="none"
+            aria-hidden="true"
+            focusable="false"
+            className="pointer-events-none absolute right-5 top-0 hidden sm:block"
+          >
+            <path d="M2 0H22V31L12 24.5L2 31V0Z" fill="var(--marker)" />
+          </svg>
+
+          <div className="flex flex-wrap items-start justify-between gap-3 sm:pr-8">
+            <div>
+              <h2 className="font-serif text-[1.625rem] leading-[1.12] text-primary sm:text-[1.875rem]">
+                {sheetHeading}
+              </h2>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[0.875rem] text-muted">
+                <span className="tabular-nums font-medium text-primary">
+                  {sheetCountSubtitle}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[0.75rem] font-medium ${
+                    sseStatus === "connected"
+                      ? "border-state-success-border bg-state-success-bg text-state-success"
+                      : "border-subtle bg-subtle text-muted"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 rounded-full ${
+                      sseStatus === "connected"
+                        ? "live-dot-pulse bg-success"
+                        : "bg-muted"
+                    }`}
+                  />
+                  <span>
+                    {sseStatus === "connected"
+                      ? "En vivo"
+                      : sseStatus === "reconnecting"
+                        ? "Reconectando..."
+                        : "Conectando..."}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenManualCreate({
+                    dateIso: anchorDate,
+                    timeHm: "09:00"
+                  })
+                }
+                className="ui-press touch-target inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[0.9375rem] font-semibold text-accent-contrast hover:bg-accent-hover"
+              >
+                <PlusIcon size={17} />
+                <span>+ Anotar cita</span>
+              </button>
+
+              <InlineHelpButton
+                label="Cómo anotar una cita manual paso a paso"
+                onClick={() => onOpenHelp("manual-booking")}
+              />
+
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => refreshActiveView({ announce: true })}
+                aria-label="Actualizar agenda"
+                title="Actualizar agenda"
+                className="ui-press touch-target inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-strong bg-surface px-3 py-2 text-[0.875rem] font-medium text-primary hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RefreshIcon size={17} />
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[0.8125rem] font-medium ${
-                sseStatus === "connected"
-                  ? "border-state-success-border bg-state-success-bg text-state-success"
-                  : "border-subtle bg-subtle text-muted"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 rounded-full ${
-                  sseStatus === "connected"
-                    ? "live-dot-pulse bg-success"
-                    : "bg-muted"
-                }`}
-              />
-              <span>
-                {sseStatus === "connected"
-                  ? "Actualización en vivo"
-                  : sseStatus === "reconnecting"
-                    ? "Reconectando..."
-                    : "Conectando..."}
-              </span>
-            </span>
+          {/* Barra de controles: Día | Mes | Año, < Hoy >, fecha y filtros */}
+          <div className="mt-4 flex flex-col gap-3 border-t border-subtle pt-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Selector segmentado Día | Mes | Año */}
+              <div
+                role="group"
+                aria-label="Vista de la agenda"
+                className="inline-flex rounded-xl border border-strong bg-subtle p-1"
+              >
+                {(
+                  [
+                    { id: "day", label: "Día" },
+                    { id: "month", label: "Mes" },
+                    { id: "year", label: "Año" }
+                  ] as const
+                ).map((tab) => {
+                  const isActive = viewMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => navigateTo(anchorDate, tab.id)}
+                      className={`ui-press min-h-[40px] rounded-lg px-3.5 py-1.5 text-[0.875rem] font-semibold ${
+                        isActive
+                          ? "bg-accent text-accent-contrast"
+                          : "text-primary hover:bg-surface"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
 
+              {/* Navegación < Hoy > */}
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleStepPeriod(-1)}
+                  aria-label={
+                    viewMode === "day"
+                      ? "Día anterior"
+                      : viewMode === "month"
+                        ? "Mes anterior"
+                        : "Año anterior"
+                  }
+                  className="ui-press touch-target inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-strong bg-surface px-2.5 py-2 text-primary hover:bg-subtle"
+                >
+                  <ChevronLeftIcon size={18} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo(todayIso, viewMode)}
+                  className="ui-press touch-target inline-flex min-h-[44px] items-center justify-center rounded-xl border border-strong bg-surface px-3.5 py-2 text-[0.875rem] font-semibold text-primary hover:bg-subtle"
+                >
+                  Hoy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepPeriod(1)}
+                  aria-label={
+                    viewMode === "day"
+                      ? "Día siguiente"
+                      : viewMode === "month"
+                        ? "Mes siguiente"
+                        : "Año siguiente"
+                  }
+                  className="ui-press touch-target inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-strong bg-surface px-2.5 py-2 text-primary hover:bg-subtle"
+                >
+                  <ChevronRightIcon size={18} />
+                </button>
+              </div>
+
+              {viewMode !== "year" ? (
+                <div>
+                  <label
+                    htmlFor="agenda-date-picker"
+                    className="visually-hidden"
+                  >
+                    Saltar a fecha específica
+                  </label>
+                  <input
+                    id="agenda-date-picker"
+                    type="date"
+                    value={anchorDate}
+                    onChange={handleDatePickerChange}
+                    className="touch-target tabular-nums min-h-[44px] rounded-xl border border-strong bg-surface px-3 py-1.5 text-base text-primary"
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            {/* Filtros por especialista/espacio y estado */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="relative">
+                <label
+                  htmlFor="agenda-resource-filter"
+                  className="visually-hidden"
+                >
+                  Filtrar por especialista o espacio
+                </label>
+                <select
+                  id="agenda-resource-filter"
+                  value={resourceFilter}
+                  onChange={handleResourceFilterChange}
+                  className="touch-target min-h-[44px] w-full appearance-none rounded-xl border border-strong bg-surface py-2 pl-3 pr-9 text-[0.9375rem] text-primary"
+                >
+                  <option value="all">Todos los especialistas</option>
+                  {resources.map((resource) => (
+                    <option key={resource.id} value={resource.id}>
+                      {resource.name}
+                      {resource.isActive ? "" : " (pausado)"}
+                    </option>
+                  ))}
+                </select>
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted">
+                  <ChevronDownIcon size={16} />
+                </span>
+              </div>
+
+              {viewMode !== "year" ? (
+                <div className="relative">
+                  <label
+                    htmlFor="agenda-status-filter"
+                    className="visually-hidden"
+                  >
+                    Filtrar por estado de cita
+                  </label>
+                  <select
+                    id="agenda-status-filter"
+                    value={statusFilter}
+                    onChange={handleStatusFilterChange}
+                    className="touch-target min-h-[44px] w-full appearance-none rounded-xl border border-strong bg-surface py-2 pl-3 pr-9 text-[0.9375rem] text-primary"
+                  >
+                    {STATUS_FILTER_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted">
+                    <ChevronDownIcon size={16} />
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {/* Mensajes operativos */}
+        {actionError ? (
+          <div
+            role="alert"
+            className="ui-reveal flex items-start gap-3 rounded-xl border border-state-conflict-border bg-state-conflict-bg px-4 py-3 text-[0.9375rem] text-state-conflict"
+          >
+            <AlertCircleIcon size={18} className="mt-0.5 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+        ) : null}
+
+        {actionNotice ? (
+          <div className="ui-reveal flex items-start gap-3 rounded-xl border border-state-success-border bg-state-success-bg px-4 py-3 text-[0.9375rem] text-state-success">
+            <CheckCircleIcon size={18} className="mt-0.5 shrink-0" />
+            <span>{actionNotice}</span>
+          </div>
+        ) : null}
+
+        {loadError ? (
+          <div
+            role="alert"
+            className="ui-reveal flex flex-col gap-3 rounded-2xl border border-state-conflict-border bg-state-conflict-bg p-4 text-state-conflict sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircleIcon size={18} className="mt-0.5 shrink-0" />
+              <span className="text-[0.9375rem]">{loadError}</span>
+            </div>
             <button
               type="button"
-              disabled={isLoading}
-              onClick={() =>
-                void fetchBookings({
-                  from: rangeFrom,
-                  to: rangeTo,
-                  status: statusFilter,
-                  resourceId: resourceFilter,
-                  announceSummary: true
-                })
-              }
-              className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-strong bg-surface px-3.5 py-2 text-[0.9375rem] font-medium text-primary hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => refreshActiveView()}
+              className="ui-press touch-target inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border border-state-conflict-border bg-surface px-4 py-2 text-[0.875rem] font-semibold text-state-conflict hover:bg-subtle"
             >
-              <RefreshIcon size={17} />
-              <span>Actualizar</span>
+              Reintentar
             </button>
           </div>
-        </div>
+        ) : null}
 
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Modo de vista de agenda"
-              className="inline-flex rounded-xl border border-strong bg-subtle p-1"
-            >
-              <button
-                type="button"
-                aria-pressed={viewMode === "day"}
-                onClick={() => applyDateAndMode(anchorDate, "day")}
-                className={`ui-press touch-target min-h-[44px] rounded-lg px-3.5 py-1.5 text-[0.9375rem] font-semibold ${
-                  viewMode === "day"
-                    ? "bg-accent text-accent-contrast"
-                    : "text-primary hover:bg-surface"
-                }`}
-              >
-                Día
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === "week"}
-                onClick={() => applyDateAndMode(anchorDate, "week")}
-                className={`ui-press touch-target min-h-[44px] rounded-lg px-3.5 py-1.5 text-[0.9375rem] font-semibold ${
-                  viewMode === "week"
-                    ? "bg-accent text-accent-contrast"
-                    : "text-primary hover:bg-surface"
-                }`}
-              >
-                Semana
-              </button>
-            </div>
-
-            <div className="inline-flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleStepDate(-1)}
-                aria-label={
-                  viewMode === "day" ? "Día anterior" : "Semana anterior"
-                }
-                className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center gap-1 rounded-xl border border-strong bg-surface px-3 py-2 text-[0.9375rem] font-medium text-primary hover:bg-subtle"
-              >
-                <ChevronLeftIcon size={18} />
-                <span className="hidden sm:inline">Anterior</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => applyDateAndMode(todayIso, viewMode)}
-                className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center rounded-xl border border-strong bg-surface px-3.5 py-2 text-[0.9375rem] font-semibold text-primary hover:bg-subtle"
-              >
-                Hoy
-              </button>
-              <button
-                type="button"
-                onClick={() => handleStepDate(1)}
-                aria-label={
-                  viewMode === "day" ? "Día siguiente" : "Semana siguiente"
-                }
-                className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center gap-1 rounded-xl border border-strong bg-surface px-3 py-2 text-[0.9375rem] font-medium text-primary hover:bg-subtle"
-              >
-                <span className="hidden sm:inline">Siguiente</span>
-                <ChevronRightIcon size={18} />
-              </button>
-            </div>
-
-            <div>
-              <label htmlFor="agenda-date-picker" className="visually-hidden">
-                Elegir fecha de referencia
-              </label>
-              <input
-                id="agenda-date-picker"
-                type="date"
-                value={anchorDate}
-                onChange={handleDateInputChange}
-                className="touch-target tabular-nums min-h-[48px] rounded-xl border border-strong bg-surface px-3 py-2 text-base text-primary"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div className="relative">
-              <label htmlFor="agenda-status-filter" className="visually-hidden">
-                Filtrar por estado
-              </label>
-              <select
-                id="agenda-status-filter"
-                value={statusFilter}
-                onChange={handleStatusFilterChange}
-                className="touch-target min-h-[48px] w-full appearance-none rounded-xl border border-strong bg-surface py-2 pl-3.5 pr-9 text-base text-primary"
-              >
-                {STATUS_FILTER_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted">
-                <ChevronDownIcon size={17} />
-              </span>
-            </div>
-
-            <div className="relative">
-              <label
-                htmlFor="agenda-resource-filter"
-                className="visually-hidden"
-              >
-                Filtrar por especialista o espacio
-              </label>
-              <select
-                id="agenda-resource-filter"
-                value={resourceFilter}
-                onChange={handleResourceFilterChange}
-                className="touch-target min-h-[48px] w-full appearance-none rounded-xl border border-strong bg-surface py-2 pl-3.5 pr-9 text-base text-primary"
-              >
-                <option value="all">Todos los especialistas y espacios</option>
-                {resources.map((resource) => (
-                  <option key={resource.id} value={resource.id}>
-                    {resource.name}
-                    {resource.isActive ? "" : " (inactivo)"}
-                  </option>
-                ))}
-              </select>
-              <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted">
-                <ChevronDownIcon size={17} />
-              </span>
-            </div>
-          </div>
+        {/* Lienzo vivo: Día | Mes | Año */}
+        <div aria-busy={isLoading ? "true" : "false"}>
+          {viewMode === "day" ? (
+            <AgendaDayView
+              dateIso={anchorDate}
+              todayIso={todayIso}
+              timezone={timezone}
+              bookings={bookings}
+              dayBlocks={dayBlocks}
+              resources={resources}
+              selectedBookingId={selectedBookingId}
+              onSelectBooking={handleSelectBooking}
+              onQuickBookAt={(date, timeHm) =>
+                handleOpenManualCreate({ dateIso: date, timeHm })
+              }
+            />
+          ) : viewMode === "month" ? (
+            <AgendaMonthView
+              anchorDate={anchorDate}
+              todayIso={todayIso}
+              timezone={timezone}
+              resourceFilter={resourceFilter}
+              bookings={bookings}
+              blocks={blocks}
+              summaryBlockDates={summaryBlockDates}
+              onOpenDay={(dateIso) => navigateTo(dateIso, "day")}
+              onQuickBookDate={(dateIso) =>
+                handleOpenManualCreate({ dateIso, timeHm: "09:00" })
+              }
+            />
+          ) : (
+            <AgendaYearView
+              year={activeYear}
+              todayIso={todayIso}
+              timezone={timezone}
+              summaryDays={summaryDays}
+              isLoading={isLoading}
+              onOpenMonth={(firstDayIso) => navigateTo(firstDayIso, "month")}
+              onOpenDay={(dateIso) => navigateTo(dateIso, "day")}
+            />
+          )}
         </div>
       </div>
 
-      {actionError ? (
-        <div
-          role="alert"
-          className="ui-reveal flex items-start gap-3 rounded-xl border border-state-conflict-border bg-state-conflict-bg px-4 py-3.5 text-[0.9375rem] text-state-conflict"
-        >
-          <AlertCircleIcon size={18} className="mt-0.5 shrink-0" />
-          <span>{actionError}</span>
-        </div>
-      ) : null}
-
-      {actionNotice ? (
-        <div className="ui-reveal flex items-start gap-3 rounded-xl border border-state-success-border bg-state-success-bg px-4 py-3.5 text-[0.9375rem] text-state-success">
-          <CheckCircleIcon size={18} className="mt-0.5 shrink-0" />
-          <span>{actionNotice}</span>
-        </div>
-      ) : null}
-
-      {loadError ? (
-        <div
-          role="alert"
-          className="ui-reveal flex flex-col gap-3 rounded-2xl border border-state-conflict-border bg-state-conflict-bg p-4 text-state-conflict sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div className="flex items-start gap-3">
-            <AlertCircleIcon size={18} className="mt-0.5 shrink-0" />
-            <span className="text-[0.9375rem]">{loadError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              void fetchBookings({
-                from: rangeFrom,
-                to: rangeTo,
-                status: statusFilter,
-                resourceId: resourceFilter
-              })
-            }
-            className="ui-press touch-target inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-xl border border-state-conflict-border bg-surface px-4 py-2 text-[0.9375rem] font-semibold text-state-conflict hover:bg-subtle"
-          >
-            Reintentar
-          </button>
-        </div>
-      ) : null}
-
-      <div aria-busy={isLoading ? "true" : "false"}>
-        {isLoading && bookings.length === 0 ? (
-          <div className="flex flex-col gap-3">
-            {[0, 1, 2].map((index) => (
-              <div
-                key={index}
-                className="skeleton-pulse h-24 w-full rounded-2xl border border-subtle"
-              />
-            ))}
-          </div>
-        ) : bookings.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-subtle bg-surface px-6 py-12 text-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-subtle text-accent">
-              <CalendarIcon size={22} />
-            </span>
-            <h3 className="mt-4 text-[1.125rem] font-semibold text-primary">
-              No hay citas registradas en este periodo
-            </h3>
-            <p className="mt-1.5 max-w-[48ch] text-[0.9375rem] leading-[1.5] text-muted">
-              {hasActiveFilters
-                ? "Ninguna cita coincide con los filtros actuales. Puedes limpiar los filtros o cambiar de fecha."
-                : "Cuando un cliente aparte un horario en la página pública, aparecerá aquí al instante."}
-            </p>
-            {hasActiveFilters ? (
-              <button
-                type="button"
-                onClick={handleClearFilters}
-                className="ui-press touch-target mt-4 inline-flex min-h-[48px] items-center justify-center rounded-xl border border-strong bg-surface px-4 py-2.5 text-[0.9375rem] font-semibold text-primary hover:bg-subtle"
-              >
-                Quitar filtros
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            <ul
-              aria-label="Reservas del periodo"
-              className="flex flex-col gap-3 md:hidden"
-            >
-              {bookings.map((booking) => {
-                const canConfirm = booking.status === "pending";
-                const canCancel =
-                  booking.status === "pending" ||
-                  booking.status === "confirmed";
-                const isConfirmingThis = confirmingBookingId === booking.id;
-
-                return (
-                  <li
-                    key={booking.id}
-                    className="flex flex-col gap-3.5 rounded-2xl border border-subtle bg-surface p-4"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="tabular-nums text-[0.875rem] font-medium text-muted">
-                          {formatShortDateLabel(booking.localDate, timezone)}
-                        </p>
-                        <p className="tabular-nums mt-0.5 flex items-center gap-1.5 text-[1.125rem] font-semibold text-primary">
-                          <ClockIcon size={16} className="text-accent" />
-                          <span>
-                            {booking.localStart} – {booking.localEnd}
-                          </span>
-                        </p>
-                      </div>
-                      <span
-                        className={`inline-flex rounded-full border px-2.5 py-1 text-[0.8125rem] font-semibold ${getBookingStatusBadgeClass(booking.status)}`}
-                      >
-                        {formatBookingStatusLabel(booking.status)}
-                      </span>
-                    </div>
-
-                    <div className="border-t border-subtle pt-3 text-[0.9375rem]">
-                      <p className="font-semibold text-primary">
-                        {booking.customerName}
-                      </p>
-                      <p className="tabular-nums text-muted">
-                        {booking.customerPhone}
-                      </p>
-                      <p className="mt-1.5 font-medium text-primary">
-                        {booking.serviceName}{" "}
-                        <span className="tabular-nums font-normal text-muted">
-                          ({booking.serviceDurationMinutes} min)
-                        </span>
-                      </p>
-                      <p className="text-muted">{booking.resourceName}</p>
-                      {booking.generalNote ? (
-                        <p className="mt-2 rounded-xl bg-subtle px-3 py-2 text-[0.875rem] text-muted">
-                          Motivo: {booking.generalNote}
-                        </p>
-                      ) : null}
-                    </div>
-
-                    {canConfirm || canCancel ? (
-                      <div className="flex flex-wrap gap-2 border-t border-subtle pt-3">
-                        {canConfirm ? (
-                          <button
-                            type="button"
-                            disabled={isConfirmingThis}
-                            onClick={() => void handleConfirmBooking(booking)}
-                            className="ui-press touch-target inline-flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 py-2.5 text-[0.9375rem] font-semibold text-accent-contrast hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            <CheckCircleIcon size={17} />
-                            <span>
-                              {isConfirmingThis
-                                ? "Confirmando..."
-                                : "Confirmar"}
-                            </span>
-                          </button>
-                        ) : null}
-
-                        {canCancel ? (
-                          <button
-                            type="button"
-                            disabled={isConfirmingThis}
-                            onClick={() => setBookingPendingCancel(booking)}
-                            className="ui-press touch-target inline-flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-state-conflict-border bg-state-conflict-bg px-3.5 py-2.5 text-[0.9375rem] font-semibold text-state-conflict hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            <BanIcon size={17} />
-                            <span>Cancelar</span>
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-
-            <div
-              tabIndex={0}
-              role="region"
-              aria-label="Tabla de reservas del periodo"
-              className="hidden overflow-x-auto rounded-2xl border border-subtle bg-surface md:block"
-            >
-              <table className="w-full border-separate border-spacing-0 text-left text-[0.9375rem]">
-                <thead className="sticky top-0 z-10 bg-subtle text-[0.8125rem] font-semibold text-muted">
-                  <tr>
-                    <th
-                      scope="col"
-                      className="border-b border-subtle px-4 py-3.5"
-                    >
-                      Fecha y horario
-                    </th>
-                    <th
-                      scope="col"
-                      className="border-b border-subtle px-4 py-3.5"
-                    >
-                      Cliente
-                    </th>
-                    <th
-                      scope="col"
-                      className="border-b border-subtle px-4 py-3.5"
-                    >
-                      Servicio y atención
-                    </th>
-                    <th
-                      scope="col"
-                      className="border-b border-subtle px-4 py-3.5"
-                    >
-                      Estado
-                    </th>
-                    <th
-                      scope="col"
-                      className="border-b border-subtle px-4 py-3.5 text-right"
-                    >
-                      Acciones
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border-subtle">
-                  {bookings.map((booking) => {
-                    const canConfirm = booking.status === "pending";
-                    const canCancel =
-                      booking.status === "pending" ||
-                      booking.status === "confirmed";
-                    const isConfirmingThis =
-                      confirmingBookingId === booking.id;
-
-                    return (
-                      <tr
-                        key={booking.id}
-                        className="align-top transition-colors hover:bg-subtle/45"
-                      >
-                        <th
-                          scope="row"
-                          className="tabular-nums whitespace-nowrap px-4 py-3.5 font-semibold text-primary"
-                        >
-                          <span className="block">
-                            {booking.localStart} – {booking.localEnd}
-                          </span>
-                          <span className="mt-0.5 block text-[0.8125rem] font-normal text-muted">
-                            {formatShortDateLabel(booking.localDate, timezone)}
-                          </span>
-                        </th>
-                        <td className="px-4 py-3.5">
-                          <span className="block font-semibold text-primary">
-                            {booking.customerName}
-                          </span>
-                          <span className="tabular-nums mt-0.5 block text-[0.875rem] text-muted">
-                            {booking.customerPhone}
-                          </span>
-                          {booking.generalNote ? (
-                            <span className="mt-1 block max-w-[34ch] text-[0.8125rem] text-muted">
-                              Motivo: {booking.generalNote}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="block font-medium text-primary">
-                            {booking.serviceName}{" "}
-                            <span className="tabular-nums text-[0.875rem] font-normal text-muted">
-                              ({booking.serviceDurationMinutes} min)
-                            </span>
-                          </span>
-                          <span className="mt-0.5 block text-[0.875rem] text-muted">
-                            {booking.resourceName}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5">
-                          <span
-                            className={`inline-flex rounded-full border px-2.5 py-1 text-[0.8125rem] font-semibold ${getBookingStatusBadgeClass(booking.status)}`}
-                          >
-                            {formatBookingStatusLabel(booking.status)}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                          {canConfirm || canCancel ? (
-                            <div className="inline-flex items-center justify-end gap-2">
-                              {canConfirm ? (
-                                <button
-                                  type="button"
-                                  disabled={isConfirmingThis}
-                                  onClick={() =>
-                                    void handleConfirmBooking(booking)
-                                  }
-                                  className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center rounded-xl bg-accent px-3.5 py-2 text-[0.875rem] font-semibold text-accent-contrast hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  {isConfirmingThis
-                                    ? "Confirmando..."
-                                    : "Confirmar"}
-                                </button>
-                              ) : null}
-                              {canCancel ? (
-                                <button
-                                  type="button"
-                                  disabled={isConfirmingThis}
-                                  onClick={() =>
-                                    setBookingPendingCancel(booking)
-                                  }
-                                  className="ui-press touch-target inline-flex min-h-[48px] items-center justify-center rounded-xl border border-state-conflict-border bg-state-conflict-bg px-3.5 py-2 text-[0.875rem] font-semibold text-state-conflict hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  Cancelar
-                                </button>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <span className="text-[0.8125rem] text-muted">
-                              Sin acciones
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
-
-      <ConfirmActionDialog
-        open={bookingPendingCancel !== null}
-        title="¿Cancelar esta reserva?"
-        description={
-          bookingPendingCancel
-            ? `Se cancelará la cita de ${bookingPendingCancel.customerName} (${formatShortDateLabel(bookingPendingCancel.localDate, timezone)}, ${bookingPendingCancel.localStart} – ${bookingPendingCancel.localEnd}) y ese horario volverá a quedar libre.`
-            : ""
-        }
-        confirmLabel="Sí, cancelar cita"
-        cancelLabel="Conservar cita"
-        tone="danger"
-        isPending={isCancelling}
-        onConfirm={() => void handleExecuteCancelBooking()}
-        onCancel={() => {
-          if (!isCancelling) {
-            setBookingPendingCancel(null);
-          }
+      {/* Bloque 3 — Panel contextual derecho de detalle y registro rápido */}
+      <BookingInspectorPanel
+        tenantSlug={tenantSlug}
+        timezone={timezone}
+        todayIso={todayIso}
+        anchorDate={anchorDate}
+        mode={inspectorMode}
+        isMobileOpen={isMobileInspectorOpen}
+        selectedBooking={selectedBooking}
+        draftSeed={draftSeed}
+        resources={resources}
+        services={services}
+        isConfirming={isConfirming}
+        isCancelling={isCancelling}
+        onRequestStartCreate={handleOpenManualCreate}
+        onCloseMobile={() => setIsMobileInspectorOpen(false)}
+        onCloseInspector={() => {
+          setInspectorMode("idle");
+          setSelectedBookingId(null);
+          setIsMobileInspectorOpen(false);
         }}
+        onBookingCreated={handleBookingCreated}
+        onConfirmBooking={handleConfirmBooking}
+        onCancelBooking={handleCancelBooking}
+        onAnnounce={onAnnounce}
       />
     </div>
   );

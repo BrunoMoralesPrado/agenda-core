@@ -114,8 +114,12 @@ export function AdminLoginForm({
   const shouldShowError = (field: LoginFieldName): boolean =>
     Boolean((hasSubmitted || touched[field]) && fieldErrors[field]);
 
-  const handleFieldBlur = (event: FocusEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const field = event.currentTarget.dataset.field as LoginFieldName | undefined;
+  const handleFieldBlur = (
+    event: FocusEvent<HTMLInputElement | HTMLSelectElement>
+  ) => {
+    const field = event.currentTarget.dataset.field as
+      | LoginFieldName
+      | undefined;
     if (!field) {
       return;
     }
@@ -290,6 +294,15 @@ export function AdminLoginForm({
 
   return (
     <div className="flex flex-col gap-5">
+      <div className="border-b border-subtle pb-4 sm:pr-8">
+        <h2 className="text-[1.375rem] font-semibold leading-tight text-primary">
+          Iniciar sesión
+        </h2>
+        <p className="mt-1 text-[0.9375rem] text-muted">
+          Elige tu negocio e ingresa con el correo y contraseña de tu cuenta.
+        </p>
+      </div>
+
       {activeSession ? (
         <div className="ui-reveal flex flex-col gap-2.5 rounded-xl border border-subtle bg-subtle px-4 py-3.5 text-[0.9375rem] text-primary sm:flex-row sm:items-center sm:justify-between">
           <p className="leading-[1.45]">
@@ -301,16 +314,12 @@ export function AdminLoginForm({
             href={`/${activeSession.tenantSlug}/admin`}
             className="ui-press touch-target inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-xl border border-strong bg-surface px-3.5 py-2 text-[0.9375rem] font-semibold text-accent hover:border-accent hover:bg-accent-soft"
           >
-            Volver a mi panel
+            Volver a mi agenda
           </Link>
         </div>
       ) : null}
 
-      <form
-        onSubmit={handleSubmit}
-        noValidate
-        className="flex flex-col gap-4 rounded-2xl border border-subtle bg-surface p-5 sm:p-6"
-      >
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         {submitError ? (
           <div
             ref={alertRef}
@@ -397,7 +406,7 @@ export function AdminLoginForm({
             }
             onChange={handleEmailChange}
             onBlur={handleFieldBlur}
-            className="touch-target min-h-[48px] w-full rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-base text-primary placeholder:text-muted/70 disabled:cursor-not-allowed disabled:opacity-60"
+            className="touch-target min-h-[48px] w-full rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-base text-primary placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-60"
           />
           {emailErrorVisible ? (
             <p
@@ -470,6 +479,15 @@ export function AdminLoginForm({
         </button>
       </form>
 
+      <p className="text-center text-[0.9375rem] text-muted">
+        <Link
+          href="/registro"
+          className="font-semibold text-accent underline decoration-accent/45 underline-offset-4 hover:decoration-accent"
+        >
+          ¿Nuevo negocio? Crear cuenta
+        </Link>
+      </p>
+
       <aside
         aria-label="Cuentas sintéticas de demostración"
         className="rounded-2xl border border-subtle bg-subtle px-4 py-4 text-[0.8125rem] leading-[1.5] text-muted sm:px-5"
@@ -478,7 +496,7 @@ export function AdminLoginForm({
           Cuentas de prueba para entorno local
         </p>
         <p className="mt-1">
-          Elige una cuenta de ejemplo para completar el negocio y el correo:
+          Toca un negocio de ejemplo para rellenar su nombre y correo:
         </p>
         <ul className="mt-2.5 flex flex-col gap-2">
           {DEMO_ACCOUNTS.map((account) => (
@@ -488,7 +506,7 @@ export function AdminLoginForm({
                 onClick={() =>
                   handleQuickFillDemo(account.tenantSlug, account.email)
                 }
-                className="ui-press touch-target flex min-h-[48px] w-full flex-col items-start justify-center rounded-xl border border-subtle bg-surface px-3.5 py-2 text-left hover:border-accent hover:bg-accent-soft/50 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                className="ui-press touch-target flex min-h-[48px] w-full flex-col items-start justify-center rounded-xl border border-subtle bg-surface px-3.5 py-2 text-left hover:border-accent hover:bg-accent-soft sm:flex-row sm:items-center sm:justify-between sm:gap-3"
               >
                 <span className="text-[0.875rem] font-semibold text-primary">
                   {account.label}
@@ -501,11 +519,11 @@ export function AdminLoginForm({
           ))}
         </ul>
         <p className="mt-3">
-          Contraseña de demo configurada en{" "}
+          Contraseña de demostración definida en{" "}
           <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-primary">
             DEMO_ADMIN_PASSWORD
-          </code>{" "}
-          (por defecto en entorno local).
+          </code>
+          .
         </p>
       </aside>
     </div>

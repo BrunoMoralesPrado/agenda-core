@@ -511,28 +511,53 @@ export function CatalogPanel({
   );
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      {/* Recursos */}
-      <section
-        aria-labelledby="catalog-resources-heading"
-        className="flex flex-col gap-4 rounded-2xl border border-subtle bg-surface p-5"
-      >
-        <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-accent">
-            <UserIcon size={20} />
-          </span>
-          <div>
-            <h2
-              id="catalog-resources-heading"
-              className="text-[1.25rem] font-semibold leading-[1.3] text-primary"
-            >
-              Especialistas y espacios
-            </h2>
-            <p className="mt-0.5 text-[0.9375rem] text-muted">
-              Personas, consultorios o salas que atienden las citas.
-            </p>
-          </div>
+    <div className="flex flex-col gap-6">
+      <div className="relative overflow-hidden rounded-2xl border border-subtle bg-surface p-5 sm:p-6">
+        <svg
+          width="24"
+          height="34"
+          viewBox="0 0 24 34"
+          fill="none"
+          aria-hidden="true"
+          focusable="false"
+          className="pointer-events-none absolute right-5 top-0 hidden sm:block"
+        >
+          <path d="M2 0H22V31L12 24.5L2 31V0Z" fill="var(--marker)" />
+        </svg>
+
+        <div className="sm:pr-8">
+          <h2 className="font-serif text-[1.625rem] leading-[1.15] text-primary sm:text-[1.875rem]">
+            Servicios y espacios de atención
+          </h2>
+          <p className="mt-1.5 max-w-[62ch] text-[0.9375rem] leading-[1.55] text-muted">
+            Registra quién atiende o qué salas tienes disponibles, junto con la
+            duración, cupo y tarifa de cada servicio que ofreces.
+          </p>
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Recursos */}
+        <section
+          aria-labelledby="catalog-resources-heading"
+          className="flex flex-col gap-4 rounded-2xl border border-subtle bg-surface p-5"
+        >
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+              <UserIcon size={20} />
+            </span>
+            <div>
+              <h3
+                id="catalog-resources-heading"
+                className="text-[1.25rem] font-semibold leading-[1.3] text-primary"
+              >
+                Especialistas y espacios
+              </h3>
+              <p className="mt-0.5 text-[0.9375rem] text-muted">
+                Personas, consultorios o salas que atienden las citas.
+              </p>
+            </div>
+          </div>
 
         {resourceAlert ? (
           <div
@@ -728,16 +753,16 @@ export function CatalogPanel({
         className="flex flex-col gap-4 rounded-2xl border border-subtle bg-surface p-5"
       >
         <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-accent">
+          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <LayersIcon size={20} />
           </span>
           <div>
-            <h2
+            <h3
               id="catalog-services-heading"
               className="text-[1.25rem] font-semibold leading-[1.3] text-primary"
             >
               Servicios y tarifas
-            </h2>
+            </h3>
             <p className="mt-0.5 text-[0.9375rem] text-muted">
               Duración, modalidad individual o grupal y precio en MXN.
             </p>
@@ -1076,6 +1101,7 @@ export function CatalogPanel({
           </ul>
         )}
       </section>
+      </div>
     </div>
   );
 }

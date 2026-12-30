@@ -32,6 +32,7 @@ import {
   PlusIcon,
   TrashIcon
 } from "./admin-icons";
+import { InlineHelpButton, type AdminHelpTopicId } from "./AdminHelpDialog";
 import { ConfirmActionDialog } from "./ConfirmActionDialog";
 
 export interface SchedulesPanelProps {
@@ -43,6 +44,7 @@ export interface SchedulesPanelProps {
   readonly blocks: readonly AdminScheduleBlock[];
   readonly onSchedulesChange: (next: AdminSchedule[]) => void;
   readonly onBlocksChange: (next: AdminScheduleBlock[]) => void;
+  readonly onOpenHelp?: (topic: AdminHelpTopicId) => void;
   readonly onAnnounce: (message: string) => void;
 }
 
@@ -144,6 +146,7 @@ export function SchedulesPanel({
   blocks,
   onSchedulesChange,
   onBlocksChange,
+  onOpenHelp,
   onAnnounce
 }: SchedulesPanelProps) {
   const [selectedScope, setSelectedScope] = useState<string>("global");
@@ -523,6 +526,40 @@ export function SchedulesPanel({
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Cabecera editorial de horarios */}
+      <div className="relative overflow-hidden rounded-2xl border border-subtle bg-surface p-5 sm:p-6">
+        <svg
+          width="24"
+          height="34"
+          viewBox="0 0 24 34"
+          fill="none"
+          aria-hidden="true"
+          focusable="false"
+          className="pointer-events-none absolute right-5 top-0 hidden sm:block"
+        >
+          <path d="M2 0H22V31L12 24.5L2 31V0Z" fill="var(--marker)" />
+        </svg>
+
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:pr-8">
+          <div>
+            <h2 className="font-serif text-[1.625rem] leading-[1.15] text-primary sm:text-[1.875rem]">
+              Horarios y días bloqueados
+            </h2>
+            <p className="mt-1.5 max-w-[62ch] text-[0.9375rem] leading-[1.55] text-muted">
+              Elige los días y horas en que recibes citas cada semana y cierra
+              fechas puntuales por vacaciones, días festivos o pausas.
+            </p>
+          </div>
+
+          {onOpenHelp ? (
+            <InlineHelpButton
+              label="Cómo cambiar horarios y festivos paso a paso"
+              onClick={() => onOpenHelp("schedules-holidays")}
+            />
+          ) : null}
+        </div>
+      </div>
+
       {/* Horario semanal */}
       <section
         aria-labelledby="schedules-weekly-heading"
@@ -530,16 +567,16 @@ export function SchedulesPanel({
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-accent">
+            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
               <ClockIcon size={20} />
             </span>
             <div>
-              <h2
+              <h3
                 id="schedules-weekly-heading"
                 className="text-[1.25rem] font-semibold leading-[1.3] text-primary"
               >
                 Horario habitual de atención
-              </h2>
+              </h3>
               <p className="mt-0.5 max-w-[60ch] text-[0.9375rem] text-muted">
                 Define qué días está abierto el negocio o personaliza el turno
                 de un especialista específico.
@@ -727,16 +764,16 @@ export function SchedulesPanel({
         className="flex flex-col gap-4 rounded-2xl border border-subtle bg-surface p-5"
       >
         <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-accent">
+          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <BanIcon size={20} />
           </span>
           <div>
-            <h2
+            <h3
               id="schedules-blocks-heading"
               className="text-[1.25rem] font-semibold leading-[1.3] text-primary"
             >
               Bloqueos y ausencias programadas
-            </h2>
+            </h3>
             <p className="mt-0.5 max-w-[60ch] text-[0.9375rem] text-muted">
               Cierra temporalmente horas o días completos por vacaciones, días
               festivos o mantenimiento. Los horarios se interpretan en{" "}
@@ -935,9 +972,9 @@ export function SchedulesPanel({
         </form>
 
         <div className="flex flex-col gap-2.5">
-          <h3 className="text-[1rem] font-semibold text-primary">
-            Bloqueos próximos ({blocks.length})
-          </h3>
+          <h4 className="text-[1rem] font-semibold text-primary">
+            Bloqueos programados ({blocks.length})
+          </h4>
 
           {blocks.length === 0 ? (
             <p className="rounded-xl border border-subtle bg-subtle px-4 py-6 text-center text-[0.9375rem] text-muted">

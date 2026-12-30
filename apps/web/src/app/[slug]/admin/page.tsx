@@ -22,9 +22,11 @@ import { redirect } from "next/navigation";
 import { AdminDashboard } from "../../../components/admin/AdminDashboard";
 import {
   addDaysToIsoDate,
-  getWeekBoundsFromDate
+  getMonthBoundsFromDate
 } from "../../../components/admin/admin-format";
 import { LockIcon } from "../../../components/admin/admin-icons";
+import { BrandLogo } from "../../../components/brand/BrandLogo";
+import { ThemeSwitcher } from "../../../components/theme/ThemeSwitcher";
 import { getAuthenticatedAdminSession } from "../../../lib/admin-auth";
 import { getWebDb } from "../../../lib/db";
 
@@ -45,16 +47,16 @@ export async function generateMetadata({
   if (!session || session.tenant.slug !== slug.trim()) {
     return {
       title: {
-        absolute: "Panel operativo | Agenda Core"
+        absolute: "Panel del negocio | Agenda Core"
       }
     };
   }
 
   return {
     title: {
-      absolute: `${session.tenant.name} — Panel operativo | Agenda Core`
+      absolute: `${session.tenant.name} — Mi Agenda | Agenda Core`
     },
-    description: `Administración de agenda, catálogo y horarios de ${session.tenant.name}.`
+    description: `Agenda de citas, servicios, horarios y enlace público de ${session.tenant.name}.`
   };
 }
 
@@ -72,36 +74,15 @@ export default async function TenantAdminPage({
   if (session.tenant.slug !== slug) {
     return (
       <div className="flex min-h-dvh flex-col bg-canvas text-primary">
-        <header className="border-b border-subtle bg-canvas">
-          <div className="mx-auto flex w-full max-w-xl items-center justify-between px-4 py-4 sm:px-6">
+        <header className="border-b border-subtle bg-surface">
+          <div className="mx-auto flex w-full max-w-xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
             <Link
               href="/"
-              className="touch-target inline-flex items-center gap-2.5 rounded-xl pr-2"
+              className="touch-target inline-flex items-center rounded-xl pr-2"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.75}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <rect x="3.5" y="4.5" width="17" height="16" rx="2.5" />
-                  <path d="M8 2.75v3.5" />
-                  <path d="M16 2.75v3.5" />
-                  <path d="M3.5 9.5h17" />
-                  <path d="M8.5 14l2.25 2.25L15.5 11.5" />
-                </svg>
-              </span>
-              <span className="text-base font-semibold tracking-tight text-primary">
-                Agenda Core
-              </span>
+              <BrandLogo size="sm" />
             </Link>
+            <ThemeSwitcher variant="compact" />
           </div>
         </header>
 
@@ -126,7 +107,7 @@ export default async function TenantAdminPage({
                   <span className="font-semibold text-primary">
                     {session.tenant.name}
                   </span>{" "}
-                  y no tiene permisos para abrir ni consultar el panel de otro
+                  y no tiene permisos para abrir ni consultar la agenda de otro
                   negocio (código 403).
                 </p>
               </div>
@@ -137,7 +118,7 @@ export default async function TenantAdminPage({
                 href={`/${session.tenant.slug}/admin`}
                 className="ui-press touch-target inline-flex min-h-[48px] flex-1 items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-center text-base font-semibold text-accent-contrast hover:bg-accent-hover"
               >
-                Ir al panel de {session.tenant.name}
+                Ir a la agenda de {session.tenant.name}
               </Link>
               <Link
                 href={`/admin/login?switch=1&tenant=${encodeURIComponent(slug)}`}
@@ -155,10 +136,10 @@ export default async function TenantAdminPage({
   const db = getWebDb();
   const now = new Date();
   const todayIso = formatInTimeZone(now, session.tenant.timezone).date;
-  const { monday: initialFrom, sunday: initialTo } = getWeekBoundsFromDate(
-    todayIso,
-    session.tenant.timezone
-  );
+
+  // Vista Día inicial cargada con las citas de hoy
+  const initialFrom = todayIso;
+  const initialTo = todayIso;
 
   const rangeStart = localDateTimeToUtc(
     initialFrom,
@@ -167,6 +148,12 @@ export default async function TenantAdminPage({
   );
   const rangeEnd = localDateTimeToUtc(
     addDaysToIsoDate(initialTo, 1),
+    "00:00",
+    session.tenant.timezone
+  );
+
+  const monthFirstDayStartUtc = localDateTimeToUtc(
+    getMonthBoundsFromDate(todayIso).firstDay,
     "00:00",
     session.tenant.timezone
   );
@@ -195,7 +182,7 @@ export default async function TenantAdminPage({
       listAllWorkingSchedules(tx, { tenantId: session.tenant.id }),
       listUpcomingScheduleBlocks(tx, {
         tenantId: session.tenant.id,
-        from: now
+        from: monthFirstDayStartUtc
       })
     ]);
 
