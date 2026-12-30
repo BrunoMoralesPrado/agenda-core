@@ -1043,9 +1043,9 @@ export function BookingExperience({
           {/* LOMO IZQUIERDO DE IDENTIDAD Y RESUMEN EN VIVO */}
           <aside
             aria-label={`Información y resumen de ${tenant.name}`}
-            className="flex flex-col rounded-t-2xl bg-spine p-5 text-spine-ink sm:p-6 lg:rounded-l-2xl lg:rounded-tr-none lg:p-5"
+            className="flex flex-col rounded-t-2xl bg-spine p-5 text-spine-ink sm:p-6 lg:rounded-l-2xl lg:rounded-tr-none lg:p-4"
           >
-            <div className="lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto">
+            <div className="lg:sticky lg:top-5">
               {/* Fila superior: BrandLogo con contraste AA garantizado + Indicador SSE */}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <Link
@@ -1076,7 +1076,7 @@ export function BookingExperience({
               </div>
 
               {/* Identidad del negocio + insignia de giro */}
-              <div className="mt-4 border-t border-spine-muted/20 pt-4">
+              <div className="mt-3 border-t border-spine-muted/20 pt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-block h-1.5 w-8 rounded-full bg-marker" />
                   <span className="inline-flex items-center rounded-full border border-spine-muted/35 px-2.5 py-0.5 text-xs font-medium text-spine-ink">
@@ -1094,7 +1094,7 @@ export function BookingExperience({
               </div>
 
               {/* Controles persistentes con contraste AA sobre superficie */}
-              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setIsHelpOpen(true)}
@@ -1137,7 +1137,7 @@ export function BookingExperience({
               {/* Tarjeta completa de resumen en vivo en el lomo (escritorio) */}
               <div
                 aria-labelledby="spine-summary-heading"
-                className="mt-4 hidden rounded-2xl border border-spine-muted/25 p-3.5 lg:block"
+                className="mt-3 hidden rounded-2xl border border-spine-muted/25 p-3 lg:block"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h2
@@ -1152,8 +1152,8 @@ export function BookingExperience({
                   />
                 </div>
 
-                <dl className="mt-2.5 divide-y divide-spine-muted/20 text-[0.875rem]">
-                  <div className="py-2">
+                <dl className="mt-2 divide-y divide-spine-muted/20 text-[0.875rem]">
+                  <div className="py-1.5">
                     <dt className="text-spine-muted">Servicio</dt>
                     <dd className="mt-0.5 font-semibold text-spine-ink">
                       {confirmedSummary
@@ -1172,7 +1172,7 @@ export function BookingExperience({
                   </div>
 
                   {selectedResource || confirmedSummary ? (
-                    <div className="py-2">
+                    <div className="py-1.5">
                       <dt className="text-spine-muted">Atiende</dt>
                       <dd className="mt-0.5 font-medium text-spine-ink">
                         {confirmedSummary
@@ -1182,7 +1182,7 @@ export function BookingExperience({
                     </div>
                   ) : null}
 
-                  <div className="py-2">
+                  <div className="py-1.5">
                     <dt className="text-spine-muted">Fecha</dt>
                     <dd className="mt-0.5 font-medium text-spine-ink">
                       {confirmedSummary
@@ -1191,7 +1191,7 @@ export function BookingExperience({
                     </dd>
                   </div>
 
-                  <div className="py-2">
+                  <div className="py-1.5">
                     <dt className="text-spine-muted">Horario</dt>
                     <dd className="mt-0.5 font-semibold text-spine-ink tabular-nums">
                       {confirmedSummary
@@ -1208,7 +1208,7 @@ export function BookingExperience({
                   </div>
 
                   {selectedService || confirmedSummary ? (
-                    <div className="flex items-baseline justify-between gap-2 pt-2.5">
+                    <div className="flex items-baseline justify-between gap-2 pt-2">
                       <dt className="font-medium text-spine-muted">Tarifa</dt>
                       <dd className="text-[1.125rem] font-bold text-spine-ink tabular-nums">
                         {formatPriceMxn(

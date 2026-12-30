@@ -2,7 +2,17 @@
 
 import type { TenantNiche, ThemeId } from "@agenda-core/core";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from "react";
 import {
   BusinessNicheIcon,
   type BusinessNicheKind
@@ -26,7 +36,49 @@ interface ShowcaseSlide {
   readonly icon: BusinessNicheKind;
 }
 
-const AUTO_ROTATE_INTERVAL_MS = 4200;
+interface RenderedShowcaseSlide {
+  readonly key: string;
+  readonly renderIndex: number;
+  readonly setIndex: 0 | 1 | 2;
+  readonly slideIndex: number;
+  readonly isCanonical: boolean;
+  readonly slide: ShowcaseSlide;
+}
+
+interface CarouselMetrics {
+  readonly singleSetWidth: number;
+  readonly viewportWidth: number;
+  readonly canonicalCenters: readonly number[];
+}
+
+interface TweenState {
+  readonly startOffset: number;
+  readonly deltaOffset: number;
+  readonly startTime: number;
+  readonly durationMs: number;
+  readonly targetIndex: number;
+}
+
+interface DragState {
+  isPointerDown: boolean;
+  pointerId: number;
+  hasMoved: boolean;
+  suppressNextClick: boolean;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastTime: number;
+  velocityPxPerMs: number;
+}
+
+const DRIFT_SPEED_PX_PER_SEC = 38;
+const MAX_FRAME_DT_MS = 50;
+const JUMP_DURATION_MS = 480;
+const DRAG_THRESHOLD_PX = 6;
+const DEFAULT_PROGRESS_DURATION_MS = 11000;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
   {
@@ -81,7 +133,7 @@ const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
     id: "clases-grupales",
     tabLabel: "Grupales",
     title: "Clases Grupales",
-    businessName: "Indoor Cycling · Cupo en vivo",
+    businessName: "Indoor Cycling",
     badge: "Cupo en vivo",
     themeId: "lino-salvia",
     niche: "fitness",
@@ -110,6 +162,86 @@ const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
     icon: "fitness"
   }
 ];
+
+const SLIDE_COUNT = SHOWCASE_SLIDES.length;
+
+// 3 juegos contiguos: [clonesBefore (5), canonical (5), clonesAfter (5)] = 15 tarjetas
+const RENDERED_SLIDES: readonly RenderedShowcaseSlide[] = (
+  [0, 1, 2] as const
+).flatMap((setIndex) =>
+  SHOWCASE_SLIDES.map((slide, slideIndex) => ({
+    key:
+      setIndex === 1
+        ? `canonical-${slide.id}`
+        : `clone-${setIndex}-${slide.id}`,
+    renderIndex: setIndex * SLIDE_COUNT + slideIndex,
+    setIndex,
+    slideIndex,
+    isCanonical: setIndex === 1,
+    slide
+  }))
+);
+
+function easeOutCubic(progress: number): number {
+  return 1 - Math.pow(1 - progress, 3);
+}
+
+/**
+ * Envuelve `offset` exactamente módulo `singleSetWidth` dentro de
+ * `[singleSetWidth, 2 * singleSetWidth)` para mantener siempre un juego completo
+ * renderizado a izquierda y derecha sin costura visual.
+ */
+function wrapIntoSingleSet(offset: number, singleSetWidth: number): number {
+  if (singleSetWidth <= 0) {
+    return 0;
+  }
+  const mod =
+    (((offset - singleSetWidth) % singleSetWidth) + singleSetWidth) %
+    singleSetWidth;
+  return singleSetWidth + mod;
+}
+
+/**
+ * Distancia firmada más corta en el anillo circular de circunferencia `singleSetWidth`.
+ * Así `Pilates -> Fitness` avanza hacia la derecha (+1 paso) en lugar de rebobinar.
+ */
+function shortestSignedRingDelta(
+  fromOffset: number,
+  toOffset: number,
+  singleSetWidth: number
+): number {
+  if (singleSetWidth <= 0) {
+    return 0;
+  }
+  let delta = (toOffset - fromOffset) % singleSetWidth;
+  if (delta > singleSetWidth / 2) {
+    delta -= singleSetWidth;
+  } else if (delta < -singleSetWidth / 2) {
+    delta += singleSetWidth;
+  }
+  return delta;
+}
+
+function findNearestCanonicalIndex(
+  offset: number,
+  metrics: CarouselMetrics
+): number {
+  let bestIndex = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+
+  for (let index = 0; index < metrics.canonicalCenters.length; index += 1) {
+    const centerOffset = metrics.canonicalCenters[index] ?? 0;
+    const distance = Math.abs(
+      shortestSignedRingDelta(offset, centerOffset, metrics.singleSetWidth)
+    );
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = index;
+    }
+  }
+
+  return bestIndex;
+}
 
 function ChevronLeftIcon() {
   return (
@@ -191,23 +323,153 @@ function PlayIcon() {
 export function BusinessShowcaseCarousel() {
   const { resolvedColorMode } = useTheme();
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const itemRefs = useRef<(HTMLElement | null)[]>([]);
+  const metricsRef = useRef<CarouselMetrics | null>(null);
+  const offsetRef = useRef<number>(0);
+  const tweenRef = useRef<TweenState | null>(null);
   const pendingTargetRef = useRef<number | null>(null);
-  const settledIndexRef = useRef<number>(0);
   const activeIndexRef = useRef<number>(0);
+  const prefersReducedMotionRef = useRef<boolean>(false);
+  const dragRef = useRef<DragState>({
+    isPointerDown: false,
+    pointerId: -1,
+    hasMoved: false,
+    suppressNextClick: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastTime: 0,
+    velocityPxPerMs: 0
+  });
 
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
+  const [prefersReducedMotion, setPrefersReducedMotion] =
+    useState<boolean>(false);
   const [isManuallyPaused, setIsManuallyPaused] = useState<boolean>(false);
   const [isHovered, setIsHovered] = useState<boolean>(false);
   const [isFocusedWithin, setIsFocusedWithin] = useState<boolean>(false);
-  const [isUserInteracting, setIsUserInteracting] = useState<boolean>(false);
+  const [isPointerActive, setIsPointerActive] = useState<boolean>(false);
+  const [isTouchActive, setIsTouchActive] = useState<boolean>(false);
+  const [isTweening, setIsTweening] = useState<boolean>(false);
+  const [progressDurationMs, setProgressDurationMs] = useState<number>(
+    DEFAULT_PROGRESS_DURATION_MS
+  );
 
   useEffect(() => {
     activeIndexRef.current = activeIndex;
   }, [activeIndex]);
 
+  const applyTrackTransform = useCallback((offsetPx: number) => {
+    const track = trackRef.current;
+    if (!track) {
+      return;
+    }
+    track.style.transform = `translate3d(${-offsetPx}px, 0, 0)`;
+  }, []);
+
+  const measureMetrics = useCallback((): CarouselMetrics | null => {
+    const viewport = viewportRef.current;
+    const firstClone = itemRefs.current[0];
+    const firstCanonical = itemRefs.current[SLIDE_COUNT];
+
+    if (!viewport || !firstClone || !firstCanonical) {
+      return null;
+    }
+
+    const singleSetWidth = firstCanonical.offsetLeft - firstClone.offsetLeft;
+    const viewportWidth = viewport.clientWidth;
+
+    if (singleSetWidth <= 0 || viewportWidth <= 0) {
+      metricsRef.current = null;
+      return null;
+    }
+
+    const canonicalCenters: number[] = [];
+    for (let index = 0; index < SLIDE_COUNT; index += 1) {
+      const canonicalEl = itemRefs.current[SLIDE_COUNT + index];
+      const rawCenter = canonicalEl
+        ? canonicalEl.offsetLeft +
+          canonicalEl.offsetWidth / 2 -
+          viewportWidth / 2
+        : singleSetWidth;
+
+      const wrappedCenter =
+        Math.abs(rawCenter - singleSetWidth) < 2
+          ? singleSetWidth
+          : wrapIntoSingleSet(rawCenter, singleSetWidth);
+
+      canonicalCenters.push(wrappedCenter);
+    }
+
+    const nextMetrics: CarouselMetrics = {
+      singleSetWidth,
+      viewportWidth,
+      canonicalCenters
+    };
+    metricsRef.current = nextMetrics;
+
+    const estimatedSlidePassMs = Math.round(
+      (singleSetWidth / SLIDE_COUNT / DRIFT_SPEED_PX_PER_SEC) * 1000
+    );
+    if (estimatedSlidePassMs > 1000) {
+      setProgressDurationMs((prev) =>
+        Math.abs(prev - estimatedSlidePassMs) > 150
+          ? estimatedSlidePassMs
+          : prev
+      );
+    }
+
+    return nextMetrics;
+  }, []);
+
+  // Sincronización inicial antes del primer pintado y al redimensionar el viewport
+  useIsomorphicLayoutEffect(() => {
+    const syncPositionWithLayout = () => {
+      const metrics = measureMetrics();
+      if (!metrics) {
+        return;
+      }
+
+      if (offsetRef.current === 0) {
+        const initialOffset =
+          metrics.canonicalCenters[activeIndexRef.current] ??
+          metrics.singleSetWidth;
+        offsetRef.current = initialOffset;
+        applyTrackTransform(initialOffset);
+        return;
+      }
+
+      if (tweenRef.current === null && !dragRef.current.isPointerDown) {
+        const nextOffset = wrapIntoSingleSet(
+          offsetRef.current,
+          metrics.singleSetWidth
+        );
+        offsetRef.current = nextOffset;
+        applyTrackTransform(nextOffset);
+      }
+    };
+
+    syncPositionWithLayout();
+
+    const viewport = viewportRef.current;
+    if (!viewport || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      syncPositionWithLayout();
+    });
+    observer.observe(viewport);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [applyTrackTransform, measureMetrics]);
+
+  // Detección reactiva de prefers-reduced-motion: pausado por defecto bajo reduce
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -217,11 +479,15 @@ export function BusinessShowcaseCarousel() {
     }
 
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    prefersReducedMotionRef.current = mediaQuery.matches;
+    setPrefersReducedMotion(mediaQuery.matches);
     if (mediaQuery.matches) {
       setIsManuallyPaused(true);
     }
 
     const handleChange = (event: MediaQueryListEvent) => {
+      prefersReducedMotionRef.current = event.matches;
+      setPrefersReducedMotion(event.matches);
       if (event.matches) {
         setIsManuallyPaused(true);
       }
@@ -234,154 +500,351 @@ export function BusinessShowcaseCarousel() {
   }, []);
 
   const isPaused =
-    isManuallyPaused || isHovered || isFocusedWithin || isUserInteracting;
-  const isStoppedByUser = isManuallyPaused || isUserInteracting;
+    isManuallyPaused ||
+    isHovered ||
+    isFocusedWithin ||
+    isPointerActive ||
+    isTouchActive;
 
-  const findNearestIndex = useCallback((): number => {
-    const track = trackRef.current;
-    if (!track) {
-      return 0;
-    }
-    const trackCenter = track.scrollLeft + track.clientWidth / 2;
-    let bestIndex = 0;
-    let bestDistance = Number.POSITIVE_INFINITY;
+  const jumpToSlide = useCallback(
+    (targetIndex: number, announce = true) => {
+      const normalized =
+        ((targetIndex % SLIDE_COUNT) + SLIDE_COUNT) % SLIDE_COUNT;
 
-    slideRefs.current.forEach((slide, index) => {
-      if (!slide) {
+      pendingTargetRef.current = normalized;
+      activeIndexRef.current = normalized;
+      setActiveIndex(normalized);
+
+      if (announce) {
+        const targetSlide = SHOWCASE_SLIDES[normalized];
+        if (targetSlide) {
+          setLiveAnnouncement(
+            `Ejemplo ${normalized + 1} de ${SLIDE_COUNT}: ${targetSlide.title}`
+          );
+        }
+      }
+
+      const metrics = metricsRef.current ?? measureMetrics();
+      if (!metrics) {
+        tweenRef.current = null;
+        pendingTargetRef.current = null;
+        setIsTweening(false);
         return;
       }
-      const slideCenter = slide.offsetLeft + slide.offsetWidth / 2;
-      const distance = Math.abs(slideCenter - trackCenter);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestIndex = index;
+
+      const targetOffset =
+        metrics.canonicalCenters[normalized] ?? metrics.singleSetWidth;
+      const currentOffset = wrapIntoSingleSet(
+        offsetRef.current || metrics.singleSetWidth,
+        metrics.singleSetWidth
+      );
+      offsetRef.current = currentOffset;
+
+      const delta = shortestSignedRingDelta(
+        currentOffset,
+        targetOffset,
+        metrics.singleSetWidth
+      );
+
+      const reducedMotionNow =
+        prefersReducedMotionRef.current ||
+        (typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+      if (reducedMotionNow || Math.abs(delta) < 0.5) {
+        tweenRef.current = null;
+        pendingTargetRef.current = null;
+        offsetRef.current = targetOffset;
+        applyTrackTransform(targetOffset);
+        setIsTweening(false);
+        return;
       }
-    });
 
-    return bestIndex;
-  }, []);
+      tweenRef.current = {
+        startOffset: currentOffset,
+        deltaOffset: delta,
+        startTime: performance.now(),
+        durationMs: JUMP_DURATION_MS,
+        targetIndex: normalized
+      };
+      setIsTweening(true);
+    },
+    [applyTrackTransform, measureMetrics]
+  );
 
-  const scrollToSlide = useCallback((targetIndex: number) => {
-    const track = trackRef.current;
-    const total = SHOWCASE_SLIDES.length;
-    const normalized = ((targetIndex % total) + total) % total;
-    const targetSlide = slideRefs.current[normalized];
-    if (!track || !targetSlide) {
-      return;
-    }
-
-    pendingTargetRef.current = normalized;
-    activeIndexRef.current = normalized;
-    setActiveIndex(normalized);
-
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    const targetLeft =
-      targetSlide.offsetLeft -
-      (track.clientWidth - targetSlide.offsetWidth) / 2;
-
-    track.scrollTo({
-      left: Math.max(0, targetLeft),
-      behavior: prefersReducedMotion ? "auto" : "smooth"
-    });
-  }, []);
-
+  // Motor RAF: tween suave (~480ms ease-out cubic) o deslizamiento continuo (~38 px/s)
   useEffect(() => {
-    if (isPaused) {
-      return;
-    }
-
-    const timer = window.setInterval(() => {
-      const next = (activeIndexRef.current + 1) % SHOWCASE_SLIDES.length;
-      scrollToSlide(next);
-    }, AUTO_ROTATE_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [isPaused, scrollToSlide]);
-
-  useEffect(() => {
-    const track = trackRef.current;
-    if (!track) {
+    const shouldDrift = !isPaused && !prefersReducedMotion;
+    if (!shouldDrift && !isTweening) {
       return;
     }
 
     let rafId = 0;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const supportsScrollEnd = "onscrollend" in window;
+    let lastFrameTime: number | null = null;
 
-    const handleSettle = () => {
-      const nearest = findNearestIndex();
-      pendingTargetRef.current = null;
-      setActiveIndex(nearest);
+    const tick = (now: number) => {
+      const metrics = metricsRef.current ?? measureMetrics();
+      if (!metrics) {
+        tweenRef.current = null;
+        pendingTargetRef.current = null;
+        setIsTweening(false);
+        return;
+      }
 
-      if (nearest !== settledIndexRef.current) {
-        settledIndexRef.current = nearest;
-        const slide = SHOWCASE_SLIDES[nearest];
-        if (slide) {
-          setLiveAnnouncement(
-            `Ejemplo ${nearest + 1} de ${SHOWCASE_SLIDES.length}: ${slide.title}`
+      if (dragRef.current.isPointerDown) {
+        lastFrameTime = now;
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
+      const activeTween = tweenRef.current;
+      if (activeTween !== null) {
+        const elapsed = Math.max(0, now - activeTween.startTime);
+        const progress = Math.min(1, elapsed / activeTween.durationMs);
+        const eased = easeOutCubic(progress);
+        const interpolated = wrapIntoSingleSet(
+          activeTween.startOffset + activeTween.deltaOffset * eased,
+          metrics.singleSetWidth
+        );
+
+        offsetRef.current = interpolated;
+        applyTrackTransform(interpolated);
+
+        if (progress >= 1) {
+          const settledOffset =
+            metrics.canonicalCenters[activeTween.targetIndex] ?? interpolated;
+          offsetRef.current = settledOffset;
+          applyTrackTransform(settledOffset);
+          activeIndexRef.current = activeTween.targetIndex;
+          setActiveIndex((prev) =>
+            prev === activeTween.targetIndex ? prev : activeTween.targetIndex
           );
+          tweenRef.current = null;
+          pendingTargetRef.current = null;
+          lastFrameTime = now;
+          setIsTweening(false);
+
+          if (!shouldDrift) {
+            return;
+          }
         }
+
+        rafId = window.requestAnimationFrame(tick);
+        return;
       }
+
+      if (!shouldDrift) {
+        return;
+      }
+
+      const rawDtMs = lastFrameTime === null ? 0 : now - lastFrameTime;
+      const dtMs = Math.min(MAX_FRAME_DT_MS, Math.max(0, rawDtMs));
+      lastFrameTime = now;
+
+      const baseOffset =
+        offsetRef.current > 0 ? offsetRef.current : metrics.singleSetWidth;
+      const nextOffset = wrapIntoSingleSet(
+        baseOffset + (DRIFT_SPEED_PX_PER_SEC * dtMs) / 1000,
+        metrics.singleSetWidth
+      );
+
+      offsetRef.current = nextOffset;
+      applyTrackTransform(nextOffset);
+
+      const nearest = findNearestCanonicalIndex(nextOffset, metrics);
+      if (nearest !== activeIndexRef.current) {
+        activeIndexRef.current = nearest;
+        setActiveIndex(nearest);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
     };
 
-    const handleScroll = () => {
-      if (pendingTargetRef.current === null && rafId === 0) {
-        rafId = window.requestAnimationFrame(() => {
-          rafId = 0;
-          const nearest = findNearestIndex();
-          setActiveIndex((prev) => (prev === nearest ? prev : nearest));
-        });
-      }
-
-      if (!supportsScrollEnd) {
-        if (debounceTimer !== null) {
-          clearTimeout(debounceTimer);
-        }
-        debounceTimer = setTimeout(handleSettle, 140);
-      }
-    };
-
-    track.addEventListener("scroll", handleScroll, { passive: true });
-    if (supportsScrollEnd) {
-      track.addEventListener("scrollend", handleSettle);
-    }
+    rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      track.removeEventListener("scroll", handleScroll);
-      if (supportsScrollEnd) {
-        track.removeEventListener("scrollend", handleSettle);
-      }
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer);
-      }
     };
-  }, [findNearestIndex]);
+  }, [
+    applyTrackTransform,
+    isPaused,
+    isTweening,
+    measureMetrics,
+    prefersReducedMotion
+  ]);
 
   const handleStep = (delta: number) => {
     const base =
       pendingTargetRef.current !== null
         ? pendingTargetRef.current
-        : activeIndex;
-    scrollToSlide(base + delta);
+        : activeIndexRef.current;
+    jumpToSlide(base + delta);
   };
 
   const handleTogglePause = () => {
-    if (isStoppedByUser) {
-      setIsManuallyPaused(false);
-      setIsUserInteracting(false);
-    } else {
-      setIsManuallyPaused(true);
+    setIsManuallyPaused((prev) => !prev);
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+
+    tweenRef.current = null;
+    pendingTargetRef.current = null;
+    setIsTweening(false);
+    setIsPointerActive(true);
+
+    dragRef.current = {
+      isPointerDown: true,
+      pointerId: event.pointerId,
+      hasMoved: false,
+      suppressNextClick: false,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.clientX,
+      lastTime: performance.now(),
+      velocityPxPerMs: 0
+    };
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.isPointerDown || event.pointerId !== drag.pointerId) {
+      return;
+    }
+
+    const totalDx = event.clientX - drag.startX;
+    const totalDy = event.clientY - drag.startY;
+
+    if (!drag.hasMoved) {
+      if (
+        Math.abs(totalDx) < DRAG_THRESHOLD_PX &&
+        Math.abs(totalDy) < DRAG_THRESHOLD_PX
+      ) {
+        return;
+      }
+
+      // En móvil, si el gesto inicial es predominantemente vertical, cedemos a pan-y
+      if (Math.abs(totalDy) > Math.abs(totalDx)) {
+        drag.isPointerDown = false;
+        setIsPointerActive(false);
+        return;
+      }
+
+      drag.hasMoved = true;
+      drag.suppressNextClick = true;
+      if (typeof event.currentTarget.setPointerCapture === "function") {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Ignorar si el puntero ya no está activo en el navegador
+        }
+      }
+    }
+
+    const metrics = metricsRef.current ?? measureMetrics();
+    if (!metrics) {
+      return;
+    }
+
+    const now = performance.now();
+    const stepDx = event.clientX - drag.lastX;
+    const dt = Math.max(1, now - drag.lastTime);
+    const instantVelocity = stepDx / dt;
+    drag.velocityPxPerMs = drag.velocityPxPerMs * 0.6 + instantVelocity * 0.4;
+    drag.lastX = event.clientX;
+    drag.lastTime = now;
+
+    const currentBase =
+      offsetRef.current > 0 ? offsetRef.current : metrics.singleSetWidth;
+    const nextOffset = wrapIntoSingleSet(
+      currentBase - stepDx,
+      metrics.singleSetWidth
+    );
+
+    offsetRef.current = nextOffset;
+    applyTrackTransform(nextOffset);
+
+    const nearest = findNearestCanonicalIndex(nextOffset, metrics);
+    if (nearest !== activeIndexRef.current) {
+      activeIndexRef.current = nearest;
+      setActiveIndex(nearest);
     }
   };
+
+  const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.isPointerDown || event.pointerId !== drag.pointerId) {
+      return;
+    }
+
+    if (
+      drag.hasMoved &&
+      typeof event.currentTarget.releasePointerCapture === "function"
+    ) {
+      try {
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignorar si la captura ya fue liberada
+      }
+    }
+
+    const wasDragging = drag.hasMoved;
+    const releaseVelocity = drag.velocityPxPerMs;
+    drag.isPointerDown = false;
+    drag.hasMoved = false;
+    setIsPointerActive(false);
+
+    if (!wasDragging) {
+      return;
+    }
+
+    const metrics = metricsRef.current ?? measureMetrics();
+    if (!metrics) {
+      return;
+    }
+
+    const cardStride = metrics.singleSetWidth / SLIDE_COUNT;
+    const maxProjection = cardStride * 0.6;
+    const projectedMomentum = Math.max(
+      -maxProjection,
+      Math.min(maxProjection, -releaseVelocity * 140)
+    );
+    const projectedOffset = wrapIntoSingleSet(
+      offsetRef.current + projectedMomentum,
+      metrics.singleSetWidth
+    );
+    const settleTarget = findNearestCanonicalIndex(projectedOffset, metrics);
+    jumpToSlide(settleTarget);
+  };
+
+  const handleClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (dragRef.current.suppressNextClick) {
+      dragRef.current.suppressNextClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  const handleViewportKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      handleStep(-1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      handleStep(1);
+    }
+  };
+
+  const progressStyle = {
+    "--showcase-duration": `${progressDurationMs}ms`
+  } as CSSProperties;
 
   return (
     <section
@@ -418,11 +881,11 @@ export function BusinessShowcaseCarousel() {
             <button
               type="button"
               onClick={handleTogglePause}
-              aria-pressed={isStoppedByUser}
+              aria-pressed={isManuallyPaused}
               className="ui-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-strong bg-surface px-3.5 text-[0.875rem] font-medium text-primary hover:border-accent hover:text-accent"
             >
-              {isStoppedByUser ? <PlayIcon /> : <PauseIcon />}
-              <span>{isStoppedByUser ? "Reanudar" : "Pausar"}</span>
+              {isManuallyPaused ? <PlayIcon /> : <PauseIcon />}
+              <span>{isManuallyPaused ? "Reanudar" : "Pausar"}</span>
             </button>
             <button
               type="button"
@@ -456,7 +919,7 @@ export function BusinessShowcaseCarousel() {
                 key={slide.id}
                 type="button"
                 aria-pressed={isCurrent}
-                onClick={() => scrollToSlide(index)}
+                onClick={() => jumpToSlide(index)}
                 className={`ui-press relative inline-flex min-h-[44px] items-center overflow-hidden rounded-xl border px-3.5 py-2 text-[0.875rem] font-medium ${
                   isCurrent
                     ? "border-accent bg-surface font-semibold text-primary"
@@ -467,8 +930,11 @@ export function BusinessShowcaseCarousel() {
                 {isCurrent ? (
                   <span
                     key={`progress-${slide.id}-${activeIndex}`}
-                    data-paused={isPaused ? "true" : "false"}
+                    data-paused={
+                      isPaused || prefersReducedMotion ? "true" : "false"
+                    }
                     aria-hidden="true"
+                    style={progressStyle}
                     className="showcase-progress-bar pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-accent"
                   />
                 ) : null}
@@ -477,34 +943,72 @@ export function BusinessShowcaseCarousel() {
           })}
         </div>
 
-        {/* Pista desplazable con CSS scroll-snap-x mandatory */}
+        {/* Viewport sin scroll-snap: bucle infinito continuo de 3 juegos movido por GPU */}
         <div
-          ref={trackRef}
+          ref={viewportRef}
           tabIndex={0}
           role="group"
           aria-label="Tarjetas de ejemplos por giro"
-          onPointerDown={() => setIsUserInteracting(true)}
-          onTouchStart={() => setIsUserInteracting(true)}
-          className="carousel-track mt-6 gap-4 pb-3 pt-1 sm:gap-5"
+          onKeyDown={handleViewportKeyDown}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+          onTouchStart={() => setIsTouchActive(true)}
+          onTouchEnd={() => setIsTouchActive(false)}
+          onTouchCancel={() => setIsTouchActive(false)}
+          onClickCapture={handleClickCapture}
+          onDragStart={(event) => event.preventDefault()}
+          style={{ touchAction: "pan-y" }}
+          className={`mt-6 overflow-hidden overflow-x-clip select-none touch-pan-y ${
+            isPointerActive ? "cursor-grabbing" : "cursor-grab"
+          }`}
         >
-          {SHOWCASE_SLIDES.map((slide, index) => {
-            const isCurrent = activeIndex === index;
+          <div
+            ref={trackRef}
+            className="relative flex gap-4 pb-5 pl-[6%] pt-1.5 will-change-transform sm:gap-5 sm:pl-[calc(50%-12.25rem)] lg:pl-[calc(50%-13rem)]"
+          >
+            {RENDERED_SLIDES.map((item) => {
+              const { slide, slideIndex, isCanonical, renderIndex } = item;
+              const isCurrent = activeIndex === slideIndex;
 
-            return (
-              <div
-                key={slide.id}
-                ref={(node) => {
-                  slideRefs.current[index] = node;
-                }}
-                role="group"
-                aria-roledescription="slide"
-                aria-label={`${index + 1} de ${SHOWCASE_SLIDES.length}: ${slide.title}`}
-                className="w-[88%] shrink-0 snap-center sm:w-[24.5rem] lg:w-[26rem]"
-              >
+              return (
                 <article
+                  key={item.key}
+                  ref={(node) => {
+                    itemRefs.current[renderIndex] = node;
+                  }}
+                  data-carousel-slide={isCanonical ? "canonical" : undefined}
+                  data-clone={isCanonical ? undefined : "true"}
+                  role={isCanonical ? "group" : undefined}
+                  aria-roledescription={isCanonical ? "slide" : undefined}
+                  aria-label={
+                    isCanonical
+                      ? `${slideIndex + 1} de ${SLIDE_COUNT}: ${slide.title}`
+                      : undefined
+                  }
+                  aria-hidden={isCanonical ? undefined : "true"}
                   data-theme={slide.themeId}
                   data-color-mode={resolvedColorMode}
-                  className={`flex h-full flex-col overflow-hidden rounded-2xl border border-subtle bg-surface text-primary transition-[transform,opacity] duration-300 ${
+                  onFocus={
+                    isCanonical
+                      ? () => {
+                          if (
+                            viewportRef.current &&
+                            viewportRef.current.scrollLeft !== 0
+                          ) {
+                            viewportRef.current.scrollLeft = 0;
+                          }
+                          if (
+                            !dragRef.current.isPointerDown &&
+                            activeIndexRef.current !== slideIndex
+                          ) {
+                            jumpToSlide(slideIndex);
+                          }
+                        }
+                      : undefined
+                  }
+                  className={`flex w-[88%] shrink-0 flex-col overflow-hidden rounded-2xl border border-subtle bg-surface text-primary transition-[transform,opacity] duration-300 sm:w-[24.5rem] lg:w-[26rem] ${
                     isCurrent
                       ? "surface-elevated scale-[1.01] opacity-100"
                       : "scale-100 opacity-90"
@@ -552,12 +1056,16 @@ export function BusinessShowcaseCarousel() {
                           Horarios libres hoy
                         </p>
                         <ul
-                          aria-label={`Horarios de muestra para ${slide.title}`}
+                          aria-label={
+                            isCanonical
+                              ? `Horarios de muestra para ${slide.title}`
+                              : undefined
+                          }
                           className="mt-2 grid grid-cols-3 gap-2"
                         >
                           {slide.sampleSlots.map((slot, slotIndex) => (
                             <li
-                              key={`${slide.id}-${slot}`}
+                              key={`${item.key}-${slot}`}
                               className={`tabular-nums rounded-xl border px-2.5 py-2 text-center text-[0.875rem] font-semibold ${
                                 slotIndex === 1
                                   ? "border-accent bg-accent-soft text-accent"
@@ -574,12 +1082,14 @@ export function BusinessShowcaseCarousel() {
                     <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-subtle pt-4">
                       <Link
                         href={slide.demoHref}
+                        tabIndex={isCanonical ? undefined : -1}
                         className="ui-press touch-target inline-flex min-h-[44px] items-center justify-center rounded-xl border border-strong bg-canvas px-3 py-2 text-center text-[0.875rem] font-semibold text-primary hover:border-accent hover:text-accent"
                       >
                         {slide.demoLabel}
                       </Link>
                       <Link
                         href={slide.styleHref}
+                        tabIndex={isCanonical ? undefined : -1}
                         className="ui-press touch-target inline-flex min-h-[44px] items-center justify-center rounded-xl bg-accent px-3 py-2 text-center text-[0.875rem] font-semibold text-accent-contrast hover:bg-accent-hover"
                       >
                         Usar este estilo
@@ -587,9 +1097,9 @@ export function BusinessShowcaseCarousel() {
                     </div>
                   </div>
                 </article>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
 
         <p className="visually-hidden" role="status" aria-live="polite">
@@ -599,7 +1109,7 @@ export function BusinessShowcaseCarousel() {
         {/* Puntos indicadores con objetivo táctil >= 44px y distinción por forma + borde + color */}
         <nav
           aria-label="Ir a un ejemplo específico"
-          className="mt-4 flex items-center justify-center gap-1"
+          className="mt-3 flex items-center justify-center gap-1"
         >
           {SHOWCASE_SLIDES.map((slide, index) => {
             const isCurrent = activeIndex === index;
@@ -609,7 +1119,7 @@ export function BusinessShowcaseCarousel() {
                 type="button"
                 aria-label={`Ir al ejemplo ${index + 1}: ${slide.title}`}
                 aria-current={isCurrent ? "true" : undefined}
-                onClick={() => scrollToSlide(index)}
+                onClick={() => jumpToSlide(index)}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl"
               >
                 <span
