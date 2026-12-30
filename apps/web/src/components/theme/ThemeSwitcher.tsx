@@ -8,10 +8,12 @@ import {
   type ThemeId
 } from "@agenda-core/core";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTheme, type ResolvedColorMode } from "./ThemeProvider";
 
 export interface ThemeSwitcherProps {
   readonly variant?: "compact" | "inline";
+  readonly align?: "right" | "left";
   readonly themeId?: ThemeId;
   readonly colorMode?: ColorMode;
   readonly onThemeChange?: (themeId: ThemeId) => void;
@@ -271,6 +273,7 @@ function ThemeSelectionControls({
 
 export function ThemeSwitcher({
   variant = "compact",
+  align = "right",
   themeId: controlledThemeId,
   colorMode: controlledColorMode,
   onThemeChange,
@@ -280,8 +283,10 @@ export function ThemeSwitcher({
 }: ThemeSwitcherProps) {
   const globalTheme = useTheme();
   const [isOpen, setIsOpen] = useState(false);
+  const [isSmallViewport, setIsSmallViewport] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
 
   const activeThemeId = controlledThemeId ?? globalTheme.themeId;
@@ -308,19 +313,40 @@ export function ThemeSwitcher({
   };
 
   useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia("(min-width: 640px)");
+    const syncViewport = () => {
+      setIsSmallViewport(!mediaQuery.matches);
+    };
+
+    syncViewport();
+    mediaQuery.addEventListener("change", syncViewport);
+    return () => {
+      mediaQuery.removeEventListener("change", syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isOpen || variant !== "compact") {
       return;
     }
 
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      const container = containerRef.current;
-      if (
-        container &&
-        event.target instanceof Node &&
-        !container.contains(event.target)
-      ) {
-        setIsOpen(false);
+      if (!(event.target instanceof Node)) {
+        return;
       }
+      const container = containerRef.current;
+      const panel = panelRef.current;
+      if (container?.contains(event.target) || panel?.contains(event.target)) {
+        return;
+      }
+      setIsOpen(false);
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -361,6 +387,33 @@ export function ThemeSwitcher({
       ? activeTheme.darkSwatches
       : activeTheme.lightSwatches;
 
+  const panelNode = isOpen ? (
+    <div
+      ref={panelRef}
+      id={panelId}
+      role="region"
+      aria-label="Selector de paleta y modo de luz"
+      className={
+        isSmallViewport
+          ? "ui-reveal fixed inset-x-4 bottom-4 z-50 mx-auto max-h-[min(78dvh,32rem)] w-auto max-w-[20.5rem] overflow-y-auto rounded-2xl border border-strong bg-surface p-4 text-primary"
+          : `ui-reveal fixed inset-x-4 bottom-4 z-50 mx-auto max-h-[min(78dvh,32rem)] w-auto max-w-[20.5rem] overflow-y-auto rounded-2xl border border-subtle bg-surface p-4 text-primary sm:absolute sm:inset-x-auto sm:bottom-auto sm:mx-0 sm:mt-2 sm:w-[20.5rem] ${
+              align === "left"
+                ? "sm:left-0 sm:right-auto"
+                : "sm:right-0 sm:left-auto"
+            }`
+      }
+    >
+      <ThemeSelectionControls
+        activeThemeId={activeThemeId}
+        activeColorMode={activeColorMode}
+        resolvedMode={resolvedMode}
+        showDescriptions={false}
+        onSelectTheme={handleSelectTheme}
+        onSelectMode={handleSelectMode}
+      />
+    </div>
+  ) : null;
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <button
@@ -397,23 +450,11 @@ export function ThemeSwitcher({
         <span className="hidden md:inline">Tema</span>
       </button>
 
-      {isOpen ? (
-        <div
-          id={panelId}
-          role="region"
-          aria-label="Selector de paleta y modo de luz"
-          className="ui-reveal absolute right-0 z-50 mt-2 max-h-[min(80dvh,32rem)] w-[min(20.5rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-subtle bg-surface p-4 text-primary"
-        >
-          <ThemeSelectionControls
-            activeThemeId={activeThemeId}
-            activeColorMode={activeColorMode}
-            resolvedMode={resolvedMode}
-            showDescriptions={false}
-            onSelectTheme={handleSelectTheme}
-            onSelectMode={handleSelectMode}
-          />
-        </div>
-      ) : null}
+      {panelNode
+        ? isSmallViewport && typeof document !== "undefined"
+          ? createPortal(panelNode, document.body)
+          : panelNode
+        : null}
     </div>
   );
 }

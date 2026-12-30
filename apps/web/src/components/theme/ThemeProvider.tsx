@@ -114,20 +114,14 @@ export function ThemeProvider({
     setSystemMode(detectedSystem);
 
     const storedTheme = readStoredValue(THEME_STORAGE_KEY);
-    const initialTheme =
-      storedTheme && isThemeId(storedTheme) ? storedTheme : DEFAULT_THEME_ID;
+    if (storedTheme && isThemeId(storedTheme)) {
+      setThemeIdState(storedTheme);
+    }
 
     const storedMode = readStoredValue(COLOR_MODE_STORAGE_KEY);
-    const initialMode =
-      storedMode && isColorMode(storedMode) ? storedMode : DEFAULT_COLOR_MODE;
-
-    setThemeIdState(initialTheme);
-    setColorModeState(initialMode);
-    syncDocumentAttributes(
-      initialTheme,
-      initialMode,
-      resolveMode(initialMode, detectedSystem)
-    );
+    if (storedMode && isColorMode(storedMode)) {
+      setColorModeState(storedMode);
+    }
   }, []);
 
   useEffect(() => {
