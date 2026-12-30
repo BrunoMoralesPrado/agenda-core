@@ -745,4 +745,49 @@ describe("BookingExperience UI", () => {
       );
     });
   });
+
+  it("portals ThemeSwitcher desktop region panel directly under document.body and outside <aside>", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(min-width: 640px)",
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn()
+      }))
+    );
+
+    renderExperience();
+
+    const aside = document.querySelector("aside");
+    expect(aside).not.toBeNull();
+
+    const themeTrigger = within(aside as HTMLElement).getByRole("button", {
+      name: /Tema visual:/i
+    });
+    await user.click(themeTrigger);
+
+    const panel = await screen.findByRole("region", {
+      name: "Selector de paleta y modo de luz"
+    });
+    expect(panel.parentElement).toBe(document.body);
+    expect((aside as HTMLElement).contains(panel)).toBe(false);
+  });
+
+  it("renders the legal footer ('Agenda operada con Agenda Core') inside <footer> outside <aside>", () => {
+    renderExperience();
+
+    const aside = document.querySelector("aside");
+    const footer = document.querySelector("footer");
+
+    expect(aside).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(footer).toHaveTextContent(/Agenda operada con\s+Agenda Core/i);
+    expect((aside as HTMLElement).contains(footer)).toBe(false);
+  });
 });
