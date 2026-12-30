@@ -7,7 +7,7 @@ import {
   type ThemeDefinition,
   type ThemeId
 } from "@agenda-core/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTheme, type ResolvedColorMode } from "./ThemeProvider";
 
@@ -271,6 +271,49 @@ function ThemeSelectionControls({
   );
 }
 
+const DESKTOP_PANEL_WIDTH_PX = 328;
+const VIEWPORT_MARGIN_PX = 16;
+
+interface DesktopPanelPosition {
+  readonly top: number;
+  readonly left: number;
+  readonly maxHeight: number;
+}
+
+function computeDesktopPanelPosition(
+  trigger: HTMLElement,
+  align: "right" | "left"
+): DesktopPanelPosition {
+  const rect = trigger.getBoundingClientRect();
+  const rawLeft =
+    align === "left" ? rect.left : rect.right - DESKTOP_PANEL_WIDTH_PX;
+  const left = Math.max(
+    VIEWPORT_MARGIN_PX,
+    Math.min(
+      rawLeft,
+      window.innerWidth - DESKTOP_PANEL_WIDTH_PX - VIEWPORT_MARGIN_PX
+    )
+  );
+
+  const spaceBelow = window.innerHeight - rect.bottom - 24;
+  const spaceAbove = rect.top - 24;
+
+  if (spaceBelow >= 280 || spaceBelow >= spaceAbove) {
+    return {
+      top: rect.bottom + 8,
+      left,
+      maxHeight: Math.min(512, Math.max(200, spaceBelow))
+    };
+  }
+
+  const maxHeight = Math.min(512, Math.max(200, spaceAbove));
+  return {
+    top: Math.max(VIEWPORT_MARGIN_PX, rect.top - maxHeight - 8),
+    left,
+    maxHeight
+  };
+}
+
 export function ThemeSwitcher({
   variant = "compact",
   align = "right",
@@ -282,12 +325,19 @@ export function ThemeSwitcher({
   className = ""
 }: ThemeSwitcherProps) {
   const globalTheme = useTheme();
+  const [isMounted, setIsMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [isSmallViewport, setIsSmallViewport] = useState(false);
+  const [desktopPosition, setDesktopPosition] =
+    useState<DesktopPanelPosition | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const activeThemeId = controlledThemeId ?? globalTheme.themeId;
   const activeColorMode = controlledColorMode ?? globalTheme.colorMode;
@@ -312,11 +362,20 @@ export function ThemeSwitcher({
     onColorModeChange?.(nextMode);
   };
 
+  const updateDesktopPosition = useCallback(() => {
+    if (typeof window === "undefined" || !triggerRef.current) {
+      return;
+    }
+    setDesktopPosition(computeDesktopPanelPosition(triggerRef.current, align));
+  }, [align]);
+
   useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    if (typeof window.matchMedia !== "function") {
+      setIsSmallViewport(window.innerWidth < 640);
       return;
     }
 
@@ -331,6 +390,52 @@ export function ThemeSwitcher({
       mediaQuery.removeEventListener("change", syncViewport);
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      !isMounted ||
+      !isOpen ||
+      variant !== "compact" ||
+      isSmallViewport ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+
+    updateDesktopPosition();
+
+    let rafId: number | null = null;
+    const scheduleUpdate = () => {
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updateDesktopPosition();
+      });
+    };
+
+    const handleScroll = (event: Event) => {
+      if (panelRef.current && event.target === panelRef.current) {
+        return;
+      }
+      scheduleUpdate();
+    };
+
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+    window.addEventListener("scroll", handleScroll, {
+      passive: true,
+      capture: true
+    });
+
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener("resize", scheduleUpdate);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [isMounted, isOpen, isSmallViewport, updateDesktopPosition, variant]);
 
   useEffect(() => {
     if (!isOpen || variant !== "compact") {
@@ -387,6 +492,12 @@ export function ThemeSwitcher({
       ? activeTheme.darkSwatches
       : activeTheme.lightSwatches;
 
+  const resolvedDesktopPosition: DesktopPanelPosition =
+    desktopPosition ??
+    (typeof window !== "undefined" && triggerRef.current
+      ? computeDesktopPanelPosition(triggerRef.current, align)
+      : { top: 64, left: VIEWPORT_MARGIN_PX, maxHeight: 512 });
+
   const panelNode = isOpen ? (
     <div
       ref={panelRef}
@@ -395,12 +506,17 @@ export function ThemeSwitcher({
       aria-label="Selector de paleta y modo de luz"
       className={
         isSmallViewport
-          ? "ui-reveal fixed inset-x-4 bottom-4 z-50 mx-auto max-h-[min(78dvh,32rem)] w-auto max-w-[20.5rem] overflow-y-auto rounded-2xl border border-strong bg-surface p-4 text-primary"
-          : `ui-reveal fixed inset-x-4 bottom-4 z-50 mx-auto max-h-[min(78dvh,32rem)] w-auto max-w-[20.5rem] overflow-y-auto rounded-2xl border border-subtle bg-surface p-4 text-primary sm:absolute sm:inset-x-auto sm:bottom-auto sm:mx-0 sm:mt-2 sm:w-[20.5rem] ${
-              align === "left"
-                ? "sm:left-0 sm:right-auto"
-                : "sm:right-0 sm:left-auto"
-            }`
+          ? "ui-reveal fixed inset-x-4 bottom-4 z-[70] mx-auto max-h-[min(78dvh,32rem)] w-auto max-w-[20.5rem] overflow-y-auto rounded-2xl border border-strong bg-surface surface-elevated p-4 text-primary"
+          : "ui-reveal fixed z-[70] w-[20.5rem] overflow-y-auto rounded-2xl border border-strong bg-surface surface-elevated p-4 text-primary"
+      }
+      style={
+        isSmallViewport
+          ? undefined
+          : {
+              top: `${resolvedDesktopPosition.top}px`,
+              left: `${resolvedDesktopPosition.left}px`,
+              maxHeight: `${resolvedDesktopPosition.maxHeight}px`
+            }
       }
     >
       <ThemeSelectionControls
@@ -414,6 +530,23 @@ export function ThemeSwitcher({
     </div>
   ) : null;
 
+  const handleToggleOpen = () => {
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (
+        next &&
+        !isSmallViewport &&
+        typeof window !== "undefined" &&
+        triggerRef.current
+      ) {
+        setDesktopPosition(
+          computeDesktopPanelPosition(triggerRef.current, align)
+        );
+      }
+      return next;
+    });
+  };
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <button
@@ -424,7 +557,7 @@ export function ThemeSwitcher({
         aria-label={`Tema visual: ${activeTheme.name}, modo ${
           resolvedMode === "dark" ? "oscuro" : "claro"
         }`}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={handleToggleOpen}
         className="ui-press inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-subtle bg-surface px-3 py-2 text-[0.875rem] font-medium text-primary hover:border-strong"
       >
         <span
@@ -450,10 +583,12 @@ export function ThemeSwitcher({
         <span className="hidden md:inline">Tema</span>
       </button>
 
-      {panelNode
-        ? isSmallViewport && typeof document !== "undefined"
-          ? createPortal(panelNode, document.body)
-          : panelNode
+      {isMounted &&
+      isOpen &&
+      variant === "compact" &&
+      typeof document !== "undefined" &&
+      panelNode
+        ? createPortal(panelNode, document.body)
         : null}
     </div>
   );

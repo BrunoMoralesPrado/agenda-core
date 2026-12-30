@@ -1043,9 +1043,9 @@ export function BookingExperience({
           {/* LOMO IZQUIERDO DE IDENTIDAD Y RESUMEN EN VIVO */}
           <aside
             aria-label={`Información y resumen de ${tenant.name}`}
-            className="flex flex-col justify-between rounded-t-2xl bg-spine p-5 text-spine-ink sm:p-6 lg:rounded-l-2xl lg:rounded-tr-none"
+            className="flex flex-col rounded-t-2xl bg-spine p-5 text-spine-ink sm:p-6 lg:rounded-l-2xl lg:rounded-tr-none lg:p-5"
           >
-            <div className="lg:sticky lg:top-6">
+            <div className="lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto">
               {/* Fila superior: BrandLogo con contraste AA garantizado + Indicador SSE */}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <Link
@@ -1076,7 +1076,7 @@ export function BookingExperience({
               </div>
 
               {/* Identidad del negocio + insignia de giro */}
-              <div className="mt-5 border-t border-spine-muted/20 pt-5">
+              <div className="mt-4 border-t border-spine-muted/20 pt-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-block h-1.5 w-8 rounded-full bg-marker" />
                   <span className="inline-flex items-center rounded-full border border-spine-muted/35 px-2.5 py-0.5 text-xs font-medium text-spine-ink">
@@ -1084,17 +1084,17 @@ export function BookingExperience({
                   </span>
                 </div>
 
-                <p className="mt-2.5 font-serif text-[1.75rem] leading-[1.12] text-spine-ink sm:text-[2rem]">
+                <p className="mt-2 font-serif text-[1.75rem] leading-[1.12] text-spine-ink sm:text-[1.9rem]">
                   {tenant.name}
                 </p>
-                <p className="mt-1.5 text-[0.9375rem] leading-[1.5] text-spine-muted">
+                <p className="mt-1.5 text-[0.875rem] leading-[1.45] text-spine-muted">
                   Horarios sincronizados al instante en hora local (
                   {tenant.timezone}).
                 </p>
               </div>
 
               {/* Controles persistentes con contraste AA sobre superficie */}
-              <div className="mt-4 flex flex-wrap items-center gap-2">
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setIsHelpOpen(true)}
@@ -1137,7 +1137,7 @@ export function BookingExperience({
               {/* Tarjeta completa de resumen en vivo en el lomo (escritorio) */}
               <div
                 aria-labelledby="spine-summary-heading"
-                className="mt-6 hidden rounded-2xl border border-spine-muted/25 p-4 lg:block"
+                className="mt-4 hidden rounded-2xl border border-spine-muted/25 p-3.5 lg:block"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h2
@@ -1152,8 +1152,8 @@ export function BookingExperience({
                   />
                 </div>
 
-                <dl className="mt-3 divide-y divide-spine-muted/20 text-[0.875rem]">
-                  <div className="py-2.5">
+                <dl className="mt-2.5 divide-y divide-spine-muted/20 text-[0.875rem]">
+                  <div className="py-2">
                     <dt className="text-spine-muted">Servicio</dt>
                     <dd className="mt-0.5 font-semibold text-spine-ink">
                       {confirmedSummary
@@ -1172,7 +1172,7 @@ export function BookingExperience({
                   </div>
 
                   {selectedResource || confirmedSummary ? (
-                    <div className="py-2.5">
+                    <div className="py-2">
                       <dt className="text-spine-muted">Atiende</dt>
                       <dd className="mt-0.5 font-medium text-spine-ink">
                         {confirmedSummary
@@ -1182,7 +1182,7 @@ export function BookingExperience({
                     </div>
                   ) : null}
 
-                  <div className="py-2.5">
+                  <div className="py-2">
                     <dt className="text-spine-muted">Fecha</dt>
                     <dd className="mt-0.5 font-medium text-spine-ink">
                       {confirmedSummary
@@ -1191,7 +1191,7 @@ export function BookingExperience({
                     </dd>
                   </div>
 
-                  <div className="py-2.5">
+                  <div className="py-2">
                     <dt className="text-spine-muted">Horario</dt>
                     <dd className="mt-0.5 font-semibold text-spine-ink tabular-nums">
                       {confirmedSummary
@@ -1208,7 +1208,7 @@ export function BookingExperience({
                   </div>
 
                   {selectedService || confirmedSummary ? (
-                    <div className="flex items-baseline justify-between gap-2 pt-3">
+                    <div className="flex items-baseline justify-between gap-2 pt-2.5">
                       <dt className="font-medium text-spine-muted">Tarifa</dt>
                       <dd className="text-[1.125rem] font-bold text-spine-ink tabular-nums">
                         {formatPriceMxn(
@@ -1221,25 +1221,6 @@ export function BookingExperience({
                   ) : null}
                 </dl>
               </div>
-            </div>
-
-            <div className="mt-6 hidden border-t border-spine-muted/20 pt-4 text-[0.8125rem] leading-[1.5] text-spine-muted lg:block">
-              <p>
-                Agenda operada con Agenda Core.{" "}
-                <Link
-                  href="/privacidad"
-                  className="font-medium text-spine-ink underline decoration-spine-muted/60 underline-offset-4 hover:decoration-spine-ink"
-                >
-                  Privacidad
-                </Link>{" "}
-                ·{" "}
-                <Link
-                  href="/terminos"
-                  className="font-medium text-spine-ink underline decoration-spine-muted/60 underline-offset-4 hover:decoration-spine-ink"
-                >
-                  Términos
-                </Link>
-              </p>
             </div>
           </aside>
 
@@ -2114,6 +2095,34 @@ export function BookingExperience({
             )}
           </main>
         </div>
+
+        <footer className="mt-5 flex flex-wrap items-center justify-between gap-2 px-1 text-[0.8125rem] text-muted">
+          <p>
+            Agenda operada con{" "}
+            <Link
+              href="/"
+              className="font-medium text-primary underline decoration-border-strong underline-offset-4 hover:text-accent hover:decoration-accent"
+            >
+              Agenda Core
+            </Link>
+            .
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/privacidad"
+              className="font-medium text-primary underline decoration-border-strong underline-offset-4 hover:text-accent hover:decoration-accent"
+            >
+              Privacidad
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              href="/terminos"
+              className="font-medium text-primary underline decoration-border-strong underline-offset-4 hover:text-accent hover:decoration-accent"
+            >
+              Términos
+            </Link>
+          </div>
+        </footer>
       </div>
 
       {/* Diálogo modal nativo de ayuda en 3 pasos */}
